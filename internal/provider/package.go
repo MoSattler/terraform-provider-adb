@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -54,16 +55,20 @@ func (r *pkg) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource
 				Optional:      true,
 				Computed:      true,
 				Default:       int64default.StaticInt64(0),
+				Validators:    []validator.Int64{int64validator.AtLeast(0)},
 				PlanModifiers: []planmodifier.Int64{int64planmodifier.RequiresReplace()},
 			},
 			"state": schema.StringAttribute{
-				Description: "enabled, disabled, or uninstalled: the user doesn't have the app, " +
-					"and the device keeps the user's data of it.",
+				Description: "enabled, disabled, or uninstalled: the user doesn't have the app. " +
+					"Uninstalling keeps the app's data, but Android drops its keys, permission grants " +
+					"and default-app choices for the user, so a later install doesn't get them back.",
 				Required:   true,
 				Validators: []validator.String{stringvalidator.OneOf(device.States...)},
 			},
 			"prior_state": schema.StringAttribute{
-				Description:   "The app's state before this resource set it. Removing the resource puts it back.",
+				Description: "The app's state before this resource set it: default (the app's own), " +
+					"enabled, disabled or uninstalled. Removing the resource puts it back. An app whose " +
+					"state Android set itself, such as disabled until used, can't be put back, so it is refused.",
 				Computed:      true,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
@@ -82,21 +87,25 @@ func (r *pkg) Create(ctx context.Context, req resource.CreateRequest, resp *reso
 		return
 	}
 	name, user := plan.Package.ValueString(), plan.User.ValueInt64()
-	prior, err := device.AppState(ctx, r.sh, name, user)
+	prior, err := device.PriorState(ctx, r.sh, name, user)
 	if err != nil {
-		resp.Diagnostics.AddError("Can't read the app's state", name+": "+err.Error())
+		resp.Diagnostics.AddError("Can't take on the app's state", err.Error())
 		return
 	}
 	plan.PriorState = types.StringValue(prior)
-	if err := device.SetAppState(ctx, r.sh, name, user, plan.State.ValueString()); err != nil {
-		resp.Diagnostics.AddError("Can't change the app's state", err.Error())
+	// Saved before the change: if the change fails, OpenTofu keeps the resource as tainted, with
+	// the state to put back.
+	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+	if resp.Diagnostics.HasError() {
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+	if err := device.SetAppState(ctx, r.sh, name, user, plan.State.ValueString()); err != nil {
+		resp.Diagnostics.AddError("Can't change the app's state", err.Error())
+	}
 }
 
-// Read takes the app's state on the device, so a plan shows a change made on the device. An app
-// that has left the device has nothing to put back, so the resource goes with it.
+// Read takes the app's state on the device, so a plan shows a change made on the device. An app or
+// a user that has left the device has nothing to put back, so the resource goes with it.
 func (r *pkg) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var state packageModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
@@ -104,7 +113,7 @@ func (r *pkg) Read(ctx context.Context, req resource.ReadRequest, resp *resource
 		return
 	}
 	current, err := device.AppState(ctx, r.sh, state.Package.ValueString(), state.User.ValueInt64())
-	if errors.Is(err, device.ErrNotOnDevice) {
+	if errors.Is(err, device.ErrNotOnDevice) || errors.Is(err, device.ErrNoUser) {
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -131,7 +140,8 @@ func (r *pkg) Update(ctx context.Context, req resource.UpdateRequest, resp *reso
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
-// Delete puts back the state that the app had before. An app that has left the device has none.
+// Delete puts back the state that the app had before. An app or a user that has left the device has
+// none.
 func (r *pkg) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state packageModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
@@ -139,7 +149,7 @@ func (r *pkg) Delete(ctx context.Context, req resource.DeleteRequest, resp *reso
 		return
 	}
 	err := device.SetAppState(ctx, r.sh, state.Package.ValueString(), state.User.ValueInt64(), state.PriorState.ValueString())
-	if err != nil && !errors.Is(err, device.ErrNotOnDevice) {
+	if err != nil && !errors.Is(err, device.ErrNotOnDevice) && !errors.Is(err, device.ErrNoUser) {
 		resp.Diagnostics.AddError("Can't put the app's state back", err.Error())
 	}
 }

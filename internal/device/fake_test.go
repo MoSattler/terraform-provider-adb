@@ -6,30 +6,33 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
-// fake is a device that answers the pm and settings commands that Androidix runs, the way
+// fake is a device that answers the dumpsys, pm and settings commands that Androidix runs, the way
 // Android 11 answers them.
 type fake struct {
+	mu       sync.Mutex
 	users    []int64
-	apps     map[string]*app
+	apps     map[string]*fakeApp
 	settings map[string]string // "namespace user key" to value
 	ignore   bool              // take no change, as a device that refuses one quietly
-	ran      []string
 }
 
-type app struct {
-	system    bool
-	installed map[int64]bool
-	disabled  map[int64]bool
+type fakeApp struct {
+	system      bool
+	offByItself bool // the manifest turns the app off by default
+	installed   map[int64]bool
+	hidden      map[int64]bool
+	setting     map[int64]int
 }
 
 func newFake(users ...int64) *fake {
-	return &fake{users: users, apps: map[string]*app{}, settings: map[string]string{}}
+	return &fake{users: users, apps: map[string]*fakeApp{}, settings: map[string]string{}}
 }
 
-func (f *fake) install(pkg string, system bool, users ...int64) *app {
-	a := &app{system: system, installed: map[int64]bool{}, disabled: map[int64]bool{}}
+func (f *fake) install(pkg string, system bool, users ...int64) *fakeApp {
+	a := &fakeApp{system: system, installed: map[int64]bool{}, hidden: map[int64]bool{}, setting: map[int64]int{}}
 	for _, u := range users {
 		a.installed[u] = true
 	}
@@ -37,16 +40,17 @@ func (f *fake) install(pkg string, system bool, users ...int64) *app {
 	return a
 }
 
+func (a *fakeApp) off(user int64) bool {
+	s := a.setting[user]
+	return s == 2 || s == 3 || s == 4 || s == settingDefault && a.offByItself
+}
+
 func (f *fake) Run(_ context.Context, args ...string) (string, error) {
-	f.ran = append(f.ran, strings.Join(args, " "))
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	switch {
-	case len(args) >= 3 && args[0] == "pm" && args[1] == "list" && args[2] == "users":
-		var b strings.Builder
-		b.WriteString("Users:\n")
-		for _, u := range f.users {
-			fmt.Fprintf(&b, "\tUserInfo{%d:User %d:c13} running\n", u, u)
-		}
-		return b.String(), nil
+	case len(args) == 3 && args[0] == "dumpsys" && args[1] == "package":
+		return f.dumpsys(args[2]), nil
 	case len(args) >= 3 && args[0] == "pm" && args[1] == "list" && args[2] == "packages":
 		return f.list(args[3:])
 	case len(args) == 5 && args[0] == "pm" && args[2] == "--user":
@@ -59,28 +63,52 @@ func (f *fake) Run(_ context.Context, args ...string) (string, error) {
 	return "", fmt.Errorf("fake: unknown command %q", strings.Join(args, " "))
 }
 
+// dumpsys prints what Android prints of an app, with the sections around it.
+func (f *fake) dumpsys(pkg string) string {
+	var b strings.Builder
+	b.WriteString("Key Set Manager:\n  [" + pkg + "]\n      Signing KeySets: 1\n\nPackages:\n")
+	if a, ok := f.apps[pkg]; ok {
+		flags := "HAS_CODE ALLOW_CLEAR_USER_DATA"
+		if a.system {
+			flags = "SYSTEM " + flags
+		}
+		fmt.Fprintf(&b, "  Package [%s] (9ad5fee):\n    userId=10101\n    pkgFlags=[ %s ]\n", pkg, flags)
+		for _, u := range f.users {
+			fmt.Fprintf(&b, "    User %d: ceDataInode=711 installed=%v hidden=%v suspended=false distractionFlags=0 stopped=false notLaunched=false enabled=%d instant=false virtual=false\n",
+				u, a.installed[u], a.hidden[u], a.setting[u])
+			b.WriteString("      gids=[3003]\n")
+		}
+		// An updated system app's earlier version, which says nothing of the current one.
+		fmt.Fprintf(&b, "\nHidden system packages:\n  Package [%s] (841c325):\n    pkgFlags=[ SYSTEM HAS_CODE ]\n", pkg)
+		for _, u := range f.users {
+			fmt.Fprintf(&b, "    User %d: ceDataInode=0 installed=true hidden=false suspended=false enabled=0\n", u)
+		}
+	}
+	b.WriteString("\nQueries:\n  system apps queryable: false\n")
+	for _, u := range f.users {
+		fmt.Fprintf(&b, "    User %d:\n", u)
+	}
+	return b.String()
+}
+
 func (f *fake) list(args []string) (string, error) {
 	var user int64
-	var disabled, uninstalled, system bool
+	var disabled bool
 	filter := args[len(args)-1]
 	for i := 0; i < len(args)-1; i++ {
 		switch args[i] {
 		case "-d":
 			disabled = true
-		case "-u":
-			uninstalled = true
-		case "-s":
-			system = true
 		case "--user":
 			i++
 			user, _ = strconv.ParseInt(args[i], 10, 64)
+		default:
+			return "", fmt.Errorf("fake: unknown flag %s", args[i])
 		}
 	}
 	var names []string
 	for pkg, a := range f.apps {
-		// -u lists an app for a user who once had it, as Android 11 does.
-		listed := a.installed[user] || uninstalled && hasKey(a.installed, user)
-		if strings.Contains(pkg, filter) && listed && (!disabled || a.disabled[user]) && (!system || a.system) {
+		if strings.Contains(pkg, filter) && a.installed[user] && !a.hidden[user] && (!disabled || a.off(user)) {
 			names = append(names, "package:"+pkg)
 		}
 	}
@@ -95,21 +123,33 @@ func (f *fake) change(command, pkg, userArg string) (string, error) {
 		return "", fmt.Errorf("fake: no app %s", pkg)
 	}
 	if f.ignore {
+		return "Success\n", nil
+	}
+	set := func(setting int) (string, error) {
+		// The shell may switch only between the default, enabled and disabled by the user.
+		if s := a.setting[user]; s == 2 || s == 4 {
+			return "", fmt.Errorf("Shell cannot change component state for %s to %d", pkg, setting)
+		}
+		a.setting[user] = setting
 		return "", nil
 	}
 	switch command {
 	case "install-existing":
 		a.installed[user] = true
+		a.hidden[user] = false
+		return "Package " + pkg + " installed for user: " + userArg + "\n", nil
 	case "enable":
-		a.disabled[user] = false
+		return set(settingEnabled)
 	case "disable-user":
-		a.disabled[user] = true
+		return set(settingDisabledUser)
+	case "default-state":
+		return set(settingDefault)
 	case "uninstall":
 		a.installed[user] = false
-	default:
-		return "", fmt.Errorf("fake: unknown pm command %s", command)
+		a.setting[user] = settingDefault
+		return "Success\n", nil
 	}
-	return "Success\n", nil
+	return "", fmt.Errorf("fake: unknown pm command %s", command)
 }
 
 func (f *fake) setting(user, command string, args []string) (string, error) {
@@ -132,9 +172,4 @@ func (f *fake) setting(user, command string, args []string) (string, error) {
 		return "Deleted 1 rows\n", nil
 	}
 	return "", fmt.Errorf("fake: unknown settings command %s", command)
-}
-
-func hasKey(m map[int64]bool, k int64) bool {
-	_, ok := m[k]
-	return ok
 }

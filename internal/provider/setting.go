@@ -109,11 +109,15 @@ func (r *setting) Create(ctx context.Context, req resource.CreateRequest, resp *
 	if set {
 		plan.PriorValue = types.StringValue(prior)
 	}
-	if err := device.SetSetting(ctx, r.sh, ns, user, key, plan.Value.ValueString(), true); err != nil {
-		resp.Diagnostics.AddError("Can't change the setting", err.Error())
+	// Saved before the change: if the change fails, OpenTofu keeps the resource as tainted, with
+	// the value to put back.
+	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+	if resp.Diagnostics.HasError() {
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+	if err := device.SetSetting(ctx, r.sh, ns, user, key, plan.Value.ValueString(), true); err != nil {
+		resp.Diagnostics.AddError("Can't change the setting", err.Error())
+	}
 }
 
 // Read takes the device's value, so a plan shows a change made on the device.

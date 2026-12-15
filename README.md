@@ -5,11 +5,17 @@ declared in code: `tofu plan` shows how the device differs, `tofu apply` makes i
 removing a declaration undoes it.
 
 ```hcl
+terraform {
+  required_providers {
+    androidix = { source = "mosattler/androidix" }
+  }
+}
+
 provider "androidix" {
   serial = "192.168.1.120:5555"
 }
 
-# Tailscale is the VPN that is always on.
+# Tailscale is the VPN that is always on, from the next restart.
 resource "androidix_setting" "always_on_vpn" {
   namespace = "secure"
   key       = "always_on_vpn_app"
@@ -30,11 +36,13 @@ resource "androidix_package" "dazn_in_profile" {
 - **Converges.** An apply makes the device match what is declared.
 - **Shows drift.** A plan reads the device and shows each difference, also one made by hand.
 - **Reversible.** Removing a declaration puts back what the device had before it. `tofu destroy`
-  leaves the device as Androidix found it.
+  leaves the device as Androidix found it, but for what Android drops when an app is uninstalled
+  for a user: see `androidix_package`.
 - **Nothing on the device.** Androidix installs nothing there and needs no server or cloud. A
   computer with ADB is all it takes.
-- **Only the computer gets in.** Androidix acts through the ADB shell, which only a computer the
-  device has authorised can open.
+- **Only the computer gets in.** Androidix acts through the ADB shell, which only a computer that
+  the device has authorised can open. Network debugging doesn't encrypt the connection, so apply
+  only on a network you trust.
 - **Built from source.** Nix builds the provider.
 
 ## Resources
@@ -43,6 +51,14 @@ resource "androidix_package" "dazn_in_profile" {
 |---|---|
 | `androidix_setting` | A value in Android's global, secure or system settings, for one user. |
 | `androidix_package` | Whether an installed app is enabled, disabled or uninstalled for one user. |
+
+- A setting takes effect when Android next reads it. Android reads some only when it starts, such
+  as `always_on_vpn_app`: they take effect at the next restart.
+- Uninstalling an app for a user keeps its data, but Android drops its keys, permission grants and
+  default-app choices for that user, so installing it again doesn't bring them back: the app may
+  ask to sign in again. Disabling keeps them.
+- An app whose state Android set itself, hidden or disabled until used, is refused: the shell
+  can't put that state back.
 
 ## What it can't declare
 
@@ -64,10 +80,15 @@ Androidix can do what the ADB shell may do, and no more.
   keeps it in the state. Delete puts that value back.
 - **Every change is checked.** `pm` and `settings` don't always fail when a change doesn't happen,
   so every change is read back from the device.
-- **Nothing that loses data.** Androidix refuses to uninstall an app for its last user, which
-  would delete the app from the device.
-- **One package talks to the device.** `internal/device` runs every command, quotes every argument
-  for the device's shell and checks every name it is given.
+- **No app is lost.** Androidix refuses to uninstall an app for its last user, which would delete
+  the app from the device. It changes one app at a time, so that check holds while OpenTofu
+  applies resources in parallel.
+- **A failed change keeps what it replaced.** Create saves the prior value before it changes the
+  device. If the change fails, OpenTofu keeps the resource as tainted, and replacing it puts the
+  prior value back first.
+- **One package talks to the device.** `internal/device` runs every command and quotes every
+  argument for the device's shell. The schema checks names and user ids before that: `pm` reads
+  user -1 as every user.
 
 ```
 main.go               serves the provider to OpenTofu
@@ -81,7 +102,12 @@ test/                 the emulator and test app of the acceptance tests
 
 1. Turn on developer options and network debugging: on Android TV, Settings → Device Preferences →
    About → Build, seven times; then Developer options → Network debugging.
-2. Run `adb connect <address>:5555` and accept the computer on the device.
+2. Run `adb connect <address>:5555`, and on the device accept the computer with "Always allow from
+   this computer".
+
+Android 11 and later forget a computer that hasn't connected for 7 days, and then the device must
+accept it again. The global setting `adb_allowed_connection_time` sets that time in milliseconds;
+`0` keeps the computer for good.
 
 ## Develop
 

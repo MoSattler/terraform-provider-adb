@@ -7,129 +7,253 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
-// The states an app can have for one user.
+// The states that an app can be declared to have for one user.
 const (
 	Enabled     = "enabled"
 	Disabled    = "disabled"
 	Uninstalled = "uninstalled"
 )
 
-// States lists the states an app can have for one user.
+// Default is the state of an app whose enabled setting is Android's default, the app's own.
+// Androidix keeps it as the state to put back, and never declares it.
+const Default = "default"
+
+// States lists the states that an app can be declared to have.
 var States = []string{Enabled, Disabled, Uninstalled}
 
-// ErrNotOnDevice is the error for an app that no user of the device has.
-var ErrNotOnDevice = errors.New("no user of the device has this app")
+// ErrNotOnDevice is the error for an app that the device doesn't know.
+var ErrNotOnDevice = errors.New("the device doesn't have this app")
+
+// ErrNoUser is the error for a user that the device doesn't have.
+var ErrNoUser = errors.New("the device has no such user")
 
 // PackageName matches Android package names, such as com.tailscale.ipn.
 var PackageName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$`)
 
-// AppState returns an app's state for one user. An app that the user lacks but another user has,
-// or that the device keeps the data of, is uninstalled for that user.
+// Android's enabled settings for an app, PackageManager.COMPONENT_ENABLED_STATE_*. The shell can
+// set only the default, enabled and disabled by the user.
+const (
+	settingDefault      = 0
+	settingEnabled      = 1
+	settingDisabledUser = 3
+)
+
+// changing makes app changes one at a time. OpenTofu applies resources in parallel, and the check
+// that keeps an app's last copy must hold until its change is made.
+var changing sync.Mutex
+
+// AppState returns an app's state for one user: enabled, disabled or uninstalled. A hidden app is
+// uninstalled for the user, who can't see it.
 func AppState(ctx context.Context, sh Shell, pkg string, user int64) (string, error) {
-	installed, err := listed(ctx, sh, pkg, "--user", id(user))
+	u, _, err := readUser(ctx, sh, pkg, user)
 	if err != nil {
 		return "", err
 	}
-	if installed {
-		disabled, err := listed(ctx, sh, pkg, "-d", "--user", id(user))
-		if err != nil {
-			return "", err
-		}
-		if disabled {
-			return Disabled, nil
-		}
+	switch {
+	case !u.installed || u.hidden:
+		return Uninstalled, nil
+	case u.setting == settingEnabled:
 		return Enabled, nil
+	case u.setting != settingDefault:
+		return Disabled, nil
 	}
-	all, err := users(ctx, sh)
+	// The app's own default can be off: pm lists the apps that are off.
+	disabled, err := listed(ctx, sh, pkg, "-d", "--user", id(user))
 	if err != nil {
 		return "", err
 	}
-	for _, u := range all {
-		known, err := listed(ctx, sh, pkg, "-u", "--user", id(u))
-		if err != nil {
-			return "", err
-		}
-		if known {
-			return Uninstalled, nil
-		}
+	if disabled {
+		return Disabled, nil
 	}
-	return "", ErrNotOnDevice
+	return Enabled, nil
 }
 
-// SetAppState gives an app a state for one user and checks that the device took it. It refuses to
-// uninstall a downloaded app for the last user that has it, which would delete it from the device.
+// PriorState returns an app's exact state for one user, the one to put back later: default,
+// enabled, disabled or uninstalled. It fails for a state that only Android sets, because the
+// shell can't put it back: hidden, disabled by Android, or disabled until used.
+func PriorState(ctx context.Context, sh Shell, pkg string, user int64) (string, error) {
+	u, _, err := readUser(ctx, sh, pkg, user)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case !u.installed:
+		return Uninstalled, nil
+	case u.hidden:
+		return "", fmt.Errorf("%s is hidden for user %d, which the shell can't put back", pkg, user)
+	case u.setting == settingDefault:
+		return Default, nil
+	case u.setting == settingEnabled:
+		return Enabled, nil
+	case u.setting == settingDisabledUser:
+		return Disabled, nil
+	}
+	return "", fmt.Errorf("Android itself has turned %s off for user %d, which the shell can't put back", pkg, user)
+}
+
+// SetAppState gives an app a state for one user, one of States or Default, and checks that the
+// device took it. It refuses to uninstall a downloaded app for the last user that has it, which
+// would delete it from the device.
 func SetAppState(ctx context.Context, sh Shell, pkg string, user int64, state string) error {
-	current, err := AppState(ctx, sh, pkg, user)
+	command, ok := map[string]string{
+		Enabled:     "enable",
+		Disabled:    "disable-user",
+		Default:     "default-state",
+		Uninstalled: "uninstall",
+	}[state]
+	if !ok {
+		return fmt.Errorf("%q is none of %s, %s", state, strings.Join(States, ", "), Default)
+	}
+
+	changing.Lock()
+	defer changing.Unlock()
+
+	if done, err := has(ctx, sh, pkg, user, state); err != nil || done {
+		return err
+	}
+	u, a, err := readUser(ctx, sh, pkg, user)
 	if err != nil {
 		return err
 	}
-	if current == state {
-		return nil
-	}
-	switch state {
-	case Enabled, Disabled:
-		if current == Uninstalled {
+	if state == Uninstalled {
+		if err := a.checkNotLast(pkg, user); err != nil {
+			return err
+		}
+		// -k keeps the app's data folders. Android still drops the app's keys, permission grants
+		// and default-app choices for the user.
+		if _, err := sh.Run(ctx, "pm", "uninstall", "-k", "--user", id(user), pkg); err != nil {
+			return err
+		}
+	} else {
+		// Installing an app that the device has for another user also unhides it.
+		if !u.installed || u.hidden {
 			if _, err := sh.Run(ctx, "pm", "install-existing", "--user", id(user), pkg); err != nil {
 				return err
 			}
 		}
-		command := "enable"
-		if state == Disabled {
-			command = "disable-user"
-		}
 		if _, err := sh.Run(ctx, "pm", command, "--user", id(user), pkg); err != nil {
 			return err
 		}
-	case Uninstalled:
-		if err := checkNotLast(ctx, sh, pkg, user); err != nil {
-			return err
-		}
-		// -k keeps the user's data, so the app can come back with it.
-		if _, err := sh.Run(ctx, "pm", "uninstall", "-k", "--user", id(user), pkg); err != nil {
-			return err
-		}
-	default:
-		return fmt.Errorf("%q is none of %s", state, strings.Join(States, ", "))
 	}
-	got, err := AppState(ctx, sh, pkg, user)
+	// pm can report success for a change it didn't make.
+	done, err := has(ctx, sh, pkg, user, state)
 	if err != nil {
 		return err
 	}
-	if got != state {
-		return fmt.Errorf("%s is %s for user %d after the change, not %s", pkg, got, user, state)
+	if !done {
+		return fmt.Errorf("%s is not %s for user %d after the change", pkg, state, user)
 	}
 	return nil
 }
 
-// checkNotLast fails if uninstalling an app for this user would delete it from the device: when it
-// came with the system, its files stay.
-func checkNotLast(ctx context.Context, sh Shell, pkg string, user int64) error {
-	system, err := listed(ctx, sh, pkg, "-s", "--user", id(user))
-	if err != nil {
-		return err
+// has says whether an app has a state for one user. For Default, it says whether the app's
+// enabled setting is exactly the default.
+func has(ctx context.Context, sh Shell, pkg string, user int64, state string) (bool, error) {
+	if state != Default {
+		current, err := AppState(ctx, sh, pkg, user)
+		return current == state, err
 	}
-	if system {
+	u, _, err := readUser(ctx, sh, pkg, user)
+	return u.installed && !u.hidden && u.setting == settingDefault, err
+}
+
+// app is what `dumpsys package` prints of an app: whether it came with the system, and its state
+// for each user of the device.
+type app struct {
+	system bool
+	users  map[int64]appUser
+}
+
+type appUser struct {
+	installed, hidden bool
+	setting           int
+}
+
+// checkNotLast fails if uninstalling an app for this user would delete it from the device. An app
+// that came with the system keeps its files.
+func (a app) checkNotLast(pkg string, user int64) error {
+	if a.system {
 		return nil
 	}
-	all, err := users(ctx, sh)
-	if err != nil {
-		return err
-	}
-	for _, u := range all {
-		if u == user {
-			continue
-		}
-		installed, err := listed(ctx, sh, pkg, "--user", id(u))
-		if err != nil {
-			return err
-		}
-		if installed {
+	for other, u := range a.users {
+		if other != user && u.installed {
 			return nil
 		}
 	}
 	return fmt.Errorf("user %d is the last user with %s: uninstalling it would delete it from the device", user, pkg)
+}
+
+// readUser reads an app, and its state for one user of the device.
+func readUser(ctx context.Context, sh Shell, pkg string, user int64) (appUser, app, error) {
+	a, err := readApp(ctx, sh, pkg)
+	if err != nil {
+		return appUser{}, app{}, err
+	}
+	u, ok := a.users[user]
+	if !ok {
+		return appUser{}, app{}, fmt.Errorf("user %d: %w", user, ErrNoUser)
+	}
+	return u, a, nil
+}
+
+var (
+	userLine  = regexp.MustCompile(`^    User (\d+): (.*)$`)
+	userField = regexp.MustCompile(`\b(installed|hidden|enabled)=(\S+)`)
+)
+
+// readApp reads an app from `dumpsys package`. Its block is the one in the section "Packages:":
+// an updated system app has a second block, for the version it replaced, under "Hidden system
+// packages:". The block lists every user of the device, also those without the app.
+func readApp(ctx context.Context, sh Shell, pkg string) (app, error) {
+	out, err := sh.Run(ctx, "dumpsys", "package", pkg)
+	if err != nil {
+		return app{}, err
+	}
+	a := app{users: map[int64]appUser{}}
+	var section string
+	var inBlock, found bool
+	for _, line := range strings.Split(out, "\n") {
+		switch {
+		case line != "" && !strings.HasPrefix(line, " "):
+			section, inBlock = line, false
+		case strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   "):
+			inBlock = section == "Packages:" && strings.HasPrefix(line, "  Package ["+pkg+"] ")
+			found = found || inBlock
+		case !inBlock:
+		case strings.HasPrefix(line, "    pkgFlags=["):
+			a.system = strings.Contains(line, " SYSTEM ")
+		default:
+			match := userLine.FindStringSubmatch(line)
+			if match == nil {
+				continue
+			}
+			user, _ := strconv.ParseInt(match[1], 10, 64)
+			var u appUser
+			for _, field := range userField.FindAllStringSubmatch(match[2], -1) {
+				switch field[1] {
+				case "installed":
+					u.installed = field[2] == "true"
+				case "hidden":
+					u.hidden = field[2] == "true"
+				case "enabled":
+					if u.setting, err = strconv.Atoi(field[2]); err != nil {
+						return app{}, fmt.Errorf("dumpsys package %s, user %d: %w", pkg, user, err)
+					}
+				}
+			}
+			a.users[user] = u
+		}
+	}
+	if !found {
+		return app{}, fmt.Errorf("%s: %w", pkg, ErrNotOnDevice)
+	}
+	if len(a.users) == 0 {
+		return app{}, fmt.Errorf("dumpsys package %s printed no users", pkg)
+	}
+	return a, nil
 }
 
 // listed says whether `pm list packages` with these flags lists the package. pm takes the name as
@@ -146,28 +270,6 @@ func listed(ctx context.Context, sh Shell, pkg string, flags ...string) (bool, e
 		}
 	}
 	return false, nil
-}
-
-var userLine = regexp.MustCompile(`UserInfo\{(\d+):`)
-
-// users returns the ids of the device's users.
-func users(ctx context.Context, sh Shell) ([]int64, error) {
-	out, err := sh.Run(ctx, "pm", "list", "users")
-	if err != nil {
-		return nil, err
-	}
-	var ids []int64
-	for _, match := range userLine.FindAllStringSubmatch(out, -1) {
-		u, err := strconv.ParseInt(match[1], 10, 64)
-		if err != nil {
-			return nil, err
-		}
-		ids = append(ids, u)
-	}
-	if len(ids) == 0 {
-		return nil, fmt.Errorf("pm list users printed no users: %s", strings.TrimSpace(out))
-	}
-	return ids, nil
 }
 
 func id(user int64) string {

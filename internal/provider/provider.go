@@ -5,6 +5,7 @@ import (
 	"context"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -50,7 +51,12 @@ func (p *androidix) Schema(_ context.Context, _ provider.SchemaRequest, resp *pr
 func (p *androidix) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
 	var config providerModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
-	if resp.Diagnostics.HasError() || config.Serial.IsUnknown() {
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if config.Serial.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(path.Root("serial"), "The serial is not known yet",
+			"Androidix reads the device for every plan, so the serial must be known when planning.")
 		return
 	}
 	adb := device.ADB{Serial: config.Serial.ValueString()}

@@ -80,6 +80,20 @@ func appIs(adb device.ADB, pkg string, user int64, want string) func(*terraform.
 	}
 }
 
+// priorIs checks an app's exact state, as PriorState reads it.
+func priorIs(adb device.ADB, pkg string, user int64, want string) func(*terraform.State) error {
+	return func(*terraform.State) error {
+		got, err := device.PriorState(context.Background(), adb, pkg, user)
+		if err != nil {
+			return err
+		}
+		if got != want {
+			return fmt.Errorf("%s for user %d is exactly %s, want %s", pkg, user, got, want)
+		}
+		return nil
+	}
+}
+
 func TestAccSetting(t *testing.T) {
 	if os.Getenv("TF_ACC") == "" {
 		t.Skip("TF_ACC is not set")
@@ -181,7 +195,7 @@ func TestAccPackage(t *testing.T) {
 	adb := emulator(t)
 	ctx := context.Background()
 	for _, err := range []error{
-		device.SetAppState(ctx, adb, "com.android.egg", 10, device.Enabled),
+		device.SetAppState(ctx, adb, "com.android.egg", 10, device.Default),
 		device.SetAppState(ctx, adb, testApp, 0, device.Enabled),
 		device.SetAppState(ctx, adb, testApp, 10, device.Uninstalled),
 	} {
@@ -214,7 +228,7 @@ resource "androidix_package" "test_app" {
 				Check: resource.ComposeTestCheckFunc(
 					appIs(adb, "com.android.egg", 10, device.Disabled),
 					appIs(adb, testApp, 10, device.Enabled),
-					resource.TestCheckResourceAttr("androidix_package.egg", "prior_state", "enabled"),
+					resource.TestCheckResourceAttr("androidix_package.egg", "prior_state", "default"),
 					resource.TestCheckResourceAttr("androidix_package.test_app", "prior_state", "uninstalled"),
 				),
 			},
@@ -240,7 +254,7 @@ resource "androidix_package" "test_app" {
 		},
 		// Removing the resources puts back what the device had.
 		CheckDestroy: resource.ComposeTestCheckFunc(
-			appIs(adb, "com.android.egg", 10, device.Enabled),
+			priorIs(adb, "com.android.egg", 10, device.Default),
 			appIs(adb, testApp, 10, device.Uninstalled),
 			appIs(adb, testApp, 0, device.Enabled),
 		),
@@ -271,4 +285,28 @@ resource "androidix_package" "test_app" {
 	if err := appIs(adb, testApp, 0, device.Enabled)(nil); err != nil {
 		t.Error(err)
 	}
+}
+
+func TestAccPackageRefusesAUserTheDeviceLacks(t *testing.T) {
+	if os.Getenv("TF_ACC") == "" {
+		t.Skip("TF_ACC is not set")
+	}
+	adb := emulator(t)
+	app := func(user int) string {
+		return config(adb.Serial, fmt.Sprintf(`
+resource "androidix_package" "egg" {
+  package = "com.android.egg"
+  user    = %d
+  state   = "disabled"
+}
+`, user))
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: app(11), ExpectError: regexp.MustCompile("no such user")},
+			// pm reads -2 as the current user.
+			{Config: app(-2), ExpectError: regexp.MustCompile("at least 0")},
+		},
+	})
 }

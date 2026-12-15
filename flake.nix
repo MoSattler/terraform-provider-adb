@@ -10,14 +10,12 @@
       lib = nixpkgs.lib;
       systems = [
         "aarch64-darwin"
-        "x86_64-darwin"
         "aarch64-linux"
         "x86_64-linux"
       ];
       # Android's emulator runs on these.
       emulatorSystems = [
         "aarch64-darwin"
-        "x86_64-darwin"
         "x86_64-linux"
       ];
       tools = pkgs: [

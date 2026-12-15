@@ -1,6 +1,10 @@
 # The provider, laid out as OpenTofu looks for it in a plugin directory:
 # libexec/terraform-providers/<address>/<version>/<os>_<arch>/terraform-provider-<name>_<version>.
-{ lib, buildGoModule }:
+{
+  lib,
+  buildGoModule,
+  android-tools,
+}:
 
 buildGoModule (finalAttrs: {
   pname = "terraform-provider-androidix";
@@ -22,6 +26,9 @@ buildGoModule (finalAttrs: {
     "-w"
     "-X main.version=${finalAttrs.version}"
   ];
+  # The adb that the provider runs: opentofu.withPlugins puts it on OpenTofu's PATH.
+  propagatedBuildInputs = [ android-tools ];
+
   # The tests that need a device run only with TF_ACC set.
   doCheck = true;
 
