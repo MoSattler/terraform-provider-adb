@@ -1,0 +1,43 @@
+#!/bin/sh
+# Runs all tests, the acceptance tests included, on an Android 11 emulator that it starts for them
+# and stops afterwards. The emulator is set up like the Shield: a restricted profile as user 10,
+# and a downloaded app, org.androidix.testapp, for user 0 only. Arguments go to go test.
+set -eu
+cd "$(dirname "$0")/.."
+if [ -z "${ANDROIDIX_SDK:-}" ]; then
+  exec nix develop .#acceptance --command "$0" "$@"
+fi
+
+port=5590
+serial=emulator-$port
+home=$(mktemp -d)
+export ANDROID_SDK_ROOT="$ANDROIDIX_SDK" ANDROID_AVD_HOME="$home"
+
+echo no | "$ANDROIDIX_SDK"/cmdline-tools/*/bin/avdmanager -s create avd -n androidix \
+  -k "system-images;android-30;default;$ANDROIDIX_ABI" > /dev/null
+echo disk.dataPartition.size=2G >> "$home/androidix.avd/config.ini"
+"$ANDROIDIX_SDK/emulator/emulator" -avd androidix -port "$port" -no-window -no-audio \
+  -no-snapshot -no-boot-anim -no-metrics -gpu swiftshader_indirect -memory 2048 > "$home/log" 2>&1 &
+trap 'adb -s "$serial" emu kill > /dev/null 2>&1 || true; wait; rm -rf "$home"' EXIT
+
+adb -s "$serial" wait-for-device
+tries=0
+until [ "$(adb -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do
+  tries=$((tries + 1))
+  if [ "$tries" -gt 150 ]; then
+    echo 'The emulator did not boot. Its log:' >&2
+    cat "$home/log" >&2
+    exit 1
+  fi
+  sleep 2
+done
+
+adb -s "$serial" shell pm create-user --restricted 'Restricted Profile' | grep -q 'id 10$' || {
+  echo 'The restricted profile did not become user 10.' >&2
+  exit 1
+}
+adb -s "$serial" install --user 0 "$ANDROIDIX_TESTAPP" > /dev/null
+
+TF_ACC=1 ANDROIDIX_SERIAL=$serial TF_ACC_TERRAFORM_PATH=$(command -v tofu) \
+  TF_ACC_PROVIDER_HOST=registry.opentofu.org TF_ACC_PROVIDER_NAMESPACE=mosattler \
+  go test -count=1 "$@" ./...

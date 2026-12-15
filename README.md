@@ -73,6 +73,8 @@ Androidix can do what the ADB shell may do, and no more.
 main.go               serves the provider to OpenTofu
 internal/provider/    the provider and its resources: what OpenTofu sees
 internal/device/      reading and changing the device over ADB
+package.nix           the provider, laid out for opentofu.withPlugins
+test/                 the emulator and test app of the acceptance tests
 ```
 
 ## Setup on the device
@@ -88,5 +90,7 @@ nix develop
 go test ./...
 ```
 
-The acceptance tests change a device, so they run only against an emulator named in
-`ANDROIDIX_SERIAL`, with `TF_ACC=1`.
+`test/acceptance` runs the tests with OpenTofu on an Android 11 emulator that it starts and stops,
+set up like the Shield: a restricted profile and a downloaded app. Nix builds the emulator, which
+accepts the Android SDK's licence. The acceptance tests refuse a device that isn't an emulator,
+because they change it.
