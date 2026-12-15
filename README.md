@@ -1,39 +1,92 @@
 # Androidix
 
-Declarative configuration for Android devices with Nix. A device's policy is written in Nix, a
-computer applies it over ADB, and the device ends up exactly as declared.
+An OpenTofu provider that configures an Android device over ADB. A device's settings and apps are
+declared in code: `tofu plan` shows how the device differs, `tofu apply` makes it match, and
+removing a declaration undoes it.
+
+```hcl
+provider "androidix" {
+  serial = "192.168.1.120:5555"
+}
+
+# Tailscale is the VPN that is always on.
+resource "androidix_setting" "always_on_vpn" {
+  namespace = "secure"
+  key       = "always_on_vpn_app"
+  value     = "com.tailscale.ipn"
+}
+
+# The restricted profile, user 10, has DAZN.
+resource "androidix_package" "dazn_in_profile" {
+  package = "com.dazn"
+  user    = 10
+  state   = "enabled"
+}
+```
 
 ## Goals
 
-- **Declared, not tapped.** A device's settings are written in Nix. After a one-time setup,
-  nothing on the device is changed by hand.
-- **Converges.** An apply sets what the policy declares, and undoes what Androidix set before that
-  the policy no longer declares.
-- **Shows drift.** A plan prints how the device differs from the policy, without changing it.
-- **No server, no cloud.** A computer with Nix and ADB is all it takes: no management server, no
-  Google enterprise account.
-- **Only the computer gets in.** Nothing on the device accepts a policy from another app. The only
-  way in is ADB, from a computer the device has authorised.
-- **Reversible.** Androidix can be removed without a factory reset, and removing it lifts what it
-  set.
-- **Built from source.** Nix builds the app. The signing key never enters the Nix store.
+- **Declared, not tapped.** After a one-time setup, nothing on the device is changed by hand.
+- **Converges.** An apply makes the device match what is declared.
+- **Shows drift.** A plan reads the device and shows each difference, also one made by hand.
+- **Reversible.** Removing a declaration puts back what the device had before it. `tofu destroy`
+  leaves the device as Androidix found it.
+- **Nothing on the device.** Androidix installs nothing there and needs no server or cloud. A
+  computer with ADB is all it takes.
+- **Only the computer gets in.** Androidix acts through the ADB shell, which only a computer the
+  device has authorised can open.
+- **Built from source.** Nix builds the provider.
 
-## What it manages
+## Resources
 
-- Other apps' managed configurations, with their types, such as Tailscale's tunnelled apps and
-  exit node.
-- The always-on VPN.
-- Hidden apps.
-- User restrictions.
-- Android's global and secure settings.
+| Resource | Declares |
+|---|---|
+| `androidix_setting` | A value in Android's global, secure or system settings, for one user. |
+| `androidix_package` | Whether an installed app is enabled, disabled or uninstalled for one user. |
 
-## Not goals
+## What it can't declare
 
-- Signing in to apps or accounts.
-- Settings inside apps that don't support managed configurations.
-- Installing apps from the Play Store.
-- Fleets, enrolment flows and work profiles.
+Androidix can do what the ADB shell may do, and no more.
 
-## Status
+- **Other apps' managed configurations**, such as the apps that Tailscale tunnels. Only a device
+  owner app can set them, and Android TV devices such as the NVIDIA Shield can't have one: they
+  lack the feature `android.software.device_admin`, and without it Android refuses every device
+  owner. Set these in the app.
+- **Hidden apps and user restrictions.** They need the permission `MANAGE_USERS`, which the shell
+  lacks. Disable or uninstall the app for that user instead.
+- **Settings inside apps and signing in to them.**
 
-Design. The first device is an NVIDIA Shield TV on Android 11.
+## Design
+
+- **OpenTofu does the bookkeeping.** Plan, apply, state and removal are OpenTofu's. Androidix only
+  says how to read and change each kind of thing.
+- **Each resource keeps what it replaced.** Create reads the device's value before changing it and
+  keeps it in the state. Delete puts that value back.
+- **Every change is checked.** `pm` and `settings` don't always fail when a change doesn't happen,
+  so every change is read back from the device.
+- **Nothing that loses data.** Androidix refuses to uninstall an app for its last user, which
+  would delete the app from the device.
+- **One package talks to the device.** `internal/device` runs every command, quotes every argument
+  for the device's shell and checks every name it is given.
+
+```
+main.go               serves the provider to OpenTofu
+internal/provider/    the provider and its resources: what OpenTofu sees
+internal/device/      reading and changing the device over ADB
+```
+
+## Setup on the device
+
+1. Turn on developer options and network debugging: on Android TV, Settings → Device Preferences →
+   About → Build, seven times; then Developer options → Network debugging.
+2. Run `adb connect <address>:5555` and accept the computer on the device.
+
+## Develop
+
+```sh
+nix develop
+go test ./...
+```
+
+The acceptance tests change a device, so they run only against an emulator named in
+`ANDROIDIX_SERIAL`, with `TF_ACC=1`.
