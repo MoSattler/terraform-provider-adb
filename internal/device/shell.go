@@ -1,0 +1,73 @@
+// Package device reads and changes an Android device through its ADB shell. It is the only part of
+// Androidix that talks to the device.
+package device
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os/exec"
+	"strings"
+)
+
+// Shell runs a command in a device's shell and returns what the command printed.
+type Shell interface {
+	Run(ctx context.Context, args ...string) (string, error)
+}
+
+// ADB is the shell of the device with this serial, reached through the adb on PATH. A serial with
+// a port, such as 192.168.1.120:5555, is a device on the network.
+type ADB struct {
+	Serial string
+}
+
+// Run runs a command in the device's shell. adb joins its arguments into one line for the
+// device's sh, so each argument is quoted for sh first.
+func (a ADB) Run(ctx context.Context, args ...string) (string, error) {
+	return a.adb(ctx, "shell", quoteAll(args))
+}
+
+// Connect makes sure that adb reaches the device and that the device accepts this computer.
+func (a ADB) Connect(ctx context.Context) error {
+	if strings.Contains(a.Serial, ":") {
+		out, err := a.adb(ctx, "connect", a.Serial)
+		if err != nil {
+			return err
+		}
+		// adb connect exits with 0 also when it fails.
+		if !strings.Contains(out, "connected to") {
+			return fmt.Errorf("adb connect %s: %s", a.Serial, strings.TrimSpace(out))
+		}
+	}
+	out, err := a.adb(ctx, "get-state")
+	if err != nil {
+		if strings.Contains(err.Error(), "unauthorized") {
+			return fmt.Errorf("%s has not accepted this computer: accept it on the device", a.Serial)
+		}
+		return err
+	}
+	if state := strings.TrimSpace(out); state != "device" {
+		return fmt.Errorf("%s is %s, not ready", a.Serial, state)
+	}
+	return nil
+}
+
+func (a ADB) adb(ctx context.Context, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "adb", append([]string{"-s", a.Serial}, args...)...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("adb %s: %w: %s", strings.Join(args, " "), err,
+			strings.TrimSpace(stderr.String()+" "+stdout.String()))
+	}
+	return stdout.String(), nil
+}
+
+// quoteAll quotes each argument for sh and joins them into one command line.
+func quoteAll(args []string) string {
+	quoted := make([]string, len(args))
+	for i, arg := range args {
+		quoted[i] = "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+	}
+	return strings.Join(quoted, " ")
+}
