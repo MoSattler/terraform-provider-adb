@@ -92,16 +92,20 @@ func TestInstallAPKRefusesAStateItCantPutBack(t *testing.T) {
 	}
 }
 
-func TestInstallAPKFailsForAnAPKOfAnotherApp(t *testing.T) {
+// The device refuses an APK of another app, and installs nothing.
+func TestInstallAPKRefusesAnAPKOfAnotherApp(t *testing.T) {
 	dev := newFake(0)
 	file, sum := apkFile(t, dev, "com.example.player", "1")
-	err := InstallAPK(ctx, dev, "com.example.tv", file, sum)
-	if err == nil || !strings.Contains(err.Error(), "another app") {
-		t.Errorf("an APK of another app: %v", err)
-	}
-	dev.install("com.example.tv", false, 0)
 	if err := InstallAPK(ctx, dev, "com.example.tv", file, sum); err == nil {
-		t.Error("an APK of another app, over the app: no error")
+		t.Error("an APK of another app: no error")
+	}
+	a := dev.install("com.example.tv", false, 0)
+	before := a.apk
+	if err := InstallAPK(ctx, dev, "com.example.tv", file, sum); err == nil || a.apk != before {
+		t.Errorf("an APK of another app, over the app: %v, APK %s", err, a.apk)
+	}
+	if _, ok := dev.apps["com.example.player"]; ok {
+		t.Error("the other app is on the device")
 	}
 }
 

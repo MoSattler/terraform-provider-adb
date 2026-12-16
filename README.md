@@ -74,6 +74,8 @@ resource "adb_package" "youtube_in_profile" {
   leaves each user's state of the app as it was. Android refuses an older version than the
   device's.
 - Removing an `adb_apk` uninstalls the app with its data, if the device didn't have it before.
+- `adb_apk` takes Android 9 or later, which refuses an APK of another app than the declared one
+  before it installs anything.
 
 ## What it can't declare
 

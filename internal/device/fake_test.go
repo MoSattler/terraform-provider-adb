@@ -207,9 +207,10 @@ func (f *fake) remove(pkg string) (string, error) {
 	return "Success\n", nil
 }
 
-// Install installs an APK file that the test has listed in apks, as adb install does: the app
-// becomes installed and enabled for the user, and the other users keep their state.
-func (f *fake) Install(_ context.Context, file string, user int64) error {
+// Install installs an APK file that the test has listed in apks, as adb install does: it refuses
+// an APK of another app than pkg, and the app becomes installed and enabled for the user, while
+// the other users keep their state.
+func (f *fake) Install(_ context.Context, file, pkg string, user int64) error {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return err
@@ -217,9 +218,12 @@ func (f *fake) Install(_ context.Context, file string, user int64) error {
 	sum := fmt.Sprintf("%x", sha256.Sum256(data))
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	pkg, ok := f.apks[sum]
+	of, ok := f.apks[sum]
 	if !ok {
 		return fmt.Errorf("adb: failed to install %s: Failure [INSTALL_PARSE_FAILED_NOT_APK]", file)
+	}
+	if of != pkg {
+		return fmt.Errorf("adb: failed to install %s: Failure [INSTALL_FAILED_INVALID_APK: specified package %s inconsistent with %s]", file, pkg, of)
 	}
 	if f.ignore {
 		return nil

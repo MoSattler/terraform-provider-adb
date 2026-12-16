@@ -18,8 +18,9 @@ type Shell interface {
 // Device is a device's shell, and the way to install an APK file of this computer on it.
 type Device interface {
 	Shell
-	// Install installs an APK file for one user, over the app's APK if the device has one.
-	Install(ctx context.Context, file string, user int64) error
+	// Install installs an APK file of an app for one user, over the app's APK if the device has
+	// one. The device refuses an APK of another app.
+	Install(ctx context.Context, file, pkg string, user int64) error
 }
 
 // ADB is the shell of the device with this serial, reached through the adb on PATH. A serial with
@@ -34,11 +35,12 @@ func (a ADB) Run(ctx context.Context, args ...string) (string, error) {
 	return a.adb(ctx, "shell", quoteAll(args))
 }
 
-// Install installs an APK file for one user, over the app's APK if the device has one. adb sends
-// the whole file before it returns: an incremental install would read the rest from this computer
-// later.
-func (a ADB) Install(ctx context.Context, file string, user int64) error {
-	_, err := a.adb(ctx, "install", "-r", "--no-incremental", "--user", id(user), file)
+// Install installs an APK file of an app for one user, over the app's APK if the device has one.
+// With --pkg, Android refuses an APK of another app; Android 8.1 and earlier don't know it. adb
+// sends the whole file before it returns: an incremental install would read the rest from this
+// computer later.
+func (a ADB) Install(ctx context.Context, file, pkg string, user int64) error {
+	_, err := a.adb(ctx, "install", "-r", "--no-incremental", "--pkg", pkg, "--user", id(user), file)
 	return err
 }
 

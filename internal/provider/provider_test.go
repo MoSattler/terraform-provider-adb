@@ -455,7 +455,7 @@ func TestAccAPKShowsAnotherAPK(t *testing.T) {
 			{Config: older},
 			{
 				PreConfig: func() {
-					if err := adb.Install(context.Background(), filepath.Join(os.Getenv("ADB_TEST_APKS"), "testapk-2.apk"), 0); err != nil {
+					if err := adb.Install(context.Background(), filepath.Join(os.Getenv("ADB_TEST_APKS"), "testapk-2.apk"), testAPK, 0); err != nil {
 						t.Fatal(err)
 					}
 				},
@@ -527,7 +527,7 @@ func TestAccAPKKeepsAnAppThatCameAfterAFailedInstall(t *testing.T) {
 			},
 			{
 				PreConfig: func() {
-					if err := adb.Install(context.Background(), filepath.Join(os.Getenv("ADB_TEST_APKS"), "testapk-1.apk"), 0); err != nil {
+					if err := adb.Install(context.Background(), filepath.Join(os.Getenv("ADB_TEST_APKS"), "testapk-1.apk"), testAPK, 0); err != nil {
 						t.Fatal(err)
 					}
 				},
@@ -536,5 +536,24 @@ func TestAccAPKKeepsAnAppThatCameAfterAFailedInstall(t *testing.T) {
 			},
 		},
 		CheckDestroy: apkIs(adb, testAPK, sums["testapk-1.apk"]),
+	})
+}
+
+// Android refuses an APK of another app before it installs anything.
+func TestAccAPKRefusesAnAPKOfAnotherApp(t *testing.T) {
+	if os.Getenv("TF_ACC") == "" {
+		t.Skip("TF_ACC is not set")
+	}
+	adb := emulator(t)
+	url, sums := apks(t)
+	removeTestAPK(t, adb)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{{
+			Config:      apkConfig(adb.Serial, testAPK, url+"/testapp.apk", sums["testapp.apk"]),
+			ExpectError: regexp.MustCompile(`inconsistent\s+with`),
+		}},
+		CheckDestroy: apkIs(adb, testAPK, ""),
 	})
 }

@@ -45,14 +45,11 @@ func InstallAPK(ctx context.Context, dev Device, pkg, file, sha256 string) error
 	if err != nil && !errors.Is(err, ErrNotOnDevice) {
 		return err
 	}
-	if err := dev.Install(ctx, file, 0); err != nil {
+	if err := dev.Install(ctx, file, pkg, 0); err != nil {
 		return err
 	}
-	// adb installs an APK of any app: only the device says which one it was.
+	// pm can report success for a change it didn't make.
 	got, err := APK(ctx, dev, pkg)
-	if errors.Is(err, ErrNotOnDevice) {
-		return fmt.Errorf("after the install, the device has no %s: the APK is of another app, which is now on the device", pkg)
-	}
 	if err != nil {
 		return err
 	}
