@@ -131,8 +131,9 @@ The acceptance tests refuse a device that isn't an emulator, because they change
 
 ## Release
 
-A release is a tag on `main`, such as `v0.1.0`, which GoReleaser builds, signs with the release key
-and publishes on GitHub. The OpenTofu registry lists it within about 30 minutes.
+A release is a tag on `main`, such as `v0.1.0`. GoReleaser runs the unit tests, then builds it,
+signs it with the release key and publishes it on GitHub, where the OpenTofu registry finds it
+within about 30 minutes. A failing test stops it before anything is published.
 
 ```sh
 git tag v0.1.0

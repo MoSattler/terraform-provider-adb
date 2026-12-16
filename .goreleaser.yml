@@ -1,6 +1,10 @@
 # A release as the OpenTofu registry reads it: a zip for each platform, their checksums, and the
-# checksums' signature by the release key, whose fingerprint is under signs.
+# checksums' signature by the release key, whose fingerprint is under signs. The unit tests run
+# first, and a failing one stops the release.
 version: 2
+before:
+  hooks:
+    - go test ./...
 builds:
   - env:
       - CGO_ENABLED=0
