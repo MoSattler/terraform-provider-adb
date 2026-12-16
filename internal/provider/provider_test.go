@@ -1,7 +1,7 @@
 package provider
 
 // The acceptance tests change the device, so they run only against an emulator: one with Android 11,
-// a restricted profile as user 10, and the app org.androidix.testapp for user 0 only. ANDROIDIX_SERIAL
+// a restricted profile as user 10, and the app adb.testapp for user 0 only. ADB_TEST_SERIAL
 // names it, and TF_ACC=1 turns the tests on.
 
 import (
@@ -17,21 +17,21 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 
-	"github.com/MoSattler/androidix/internal/device"
+	"github.com/MoSattler/terraform-provider-adb/internal/device"
 )
 
-const testApp = "org.androidix.testapp"
+const testApp = "adb.testapp"
 
 var factories = map[string]func() (tfprotov6.ProviderServer, error){
-	"androidix": providerserver.NewProtocol6WithError(New("test")()),
+	"adb": providerserver.NewProtocol6WithError(New("test")()),
 }
 
 // emulator returns the shell of the emulator that the tests run against.
 func emulator(t *testing.T) device.ADB {
 	t.Helper()
-	serial := os.Getenv("ANDROIDIX_SERIAL")
+	serial := os.Getenv("ADB_TEST_SERIAL")
 	if serial == "" {
-		t.Fatal("ANDROIDIX_SERIAL names no device")
+		t.Fatal("ADB_TEST_SERIAL names no device")
 	}
 	adb := device.ADB{Serial: serial}
 	if out, err := adb.Run(context.Background(), "getprop", "ro.kernel.qemu"); err != nil || strings.TrimSpace(out) != "1" {
@@ -44,11 +44,11 @@ func config(serial, resources string) string {
 	return fmt.Sprintf(`
 terraform {
   required_providers {
-    androidix = { source = "mosattler/androidix" }
+    adb = { source = "mosattler/adb" }
   }
 }
 
-provider "androidix" {
+provider "adb" {
   serial = %q
 }
 %s`, serial, resources)
@@ -103,8 +103,8 @@ func TestAccSetting(t *testing.T) {
 	serial := adb.Serial
 	// One setting without a value before, one with.
 	for _, err := range []error{
-		device.SetSetting(ctx, adb, "secure", 0, "androidix_new", "", false),
-		device.SetSetting(ctx, adb, "secure", 10, "androidix_prior", "before", true),
+		device.SetSetting(ctx, adb, "secure", 0, "adb_test_new", "", false),
+		device.SetSetting(ctx, adb, "secure", 10, "adb_test_prior", "before", true),
 	} {
 		if err != nil {
 			t.Fatal(err)
@@ -112,16 +112,16 @@ func TestAccSetting(t *testing.T) {
 	}
 	settings := func(value string) string {
 		return config(serial, fmt.Sprintf(`
-resource "androidix_setting" "new" {
+resource "adb_setting" "new" {
   namespace = "secure"
-  key       = "androidix_new"
+  key       = "adb_test_new"
   value     = %q
 }
 
-resource "androidix_setting" "prior" {
+resource "adb_setting" "prior" {
   namespace = "secure"
   user      = 10
-  key       = "androidix_prior"
+  key       = "adb_test_prior"
   value     = "it's $HOME"
 }
 `, value))
@@ -133,20 +133,20 @@ resource "androidix_setting" "prior" {
 			{
 				Config: settings("one"),
 				Check: resource.ComposeTestCheckFunc(
-					settingIs(adb, "secure", 0, "androidix_new", "one", true),
-					settingIs(adb, "secure", 10, "androidix_prior", "it's $HOME", true),
-					resource.TestCheckNoResourceAttr("androidix_setting.new", "prior_value"),
-					resource.TestCheckResourceAttr("androidix_setting.prior", "prior_value", "before"),
+					settingIs(adb, "secure", 0, "adb_test_new", "one", true),
+					settingIs(adb, "secure", 10, "adb_test_prior", "it's $HOME", true),
+					resource.TestCheckNoResourceAttr("adb_setting.new", "prior_value"),
+					resource.TestCheckResourceAttr("adb_setting.prior", "prior_value", "before"),
 				),
 			},
 			{
 				Config: settings("two"),
-				Check:  settingIs(adb, "secure", 0, "androidix_new", "two", true),
+				Check:  settingIs(adb, "secure", 0, "adb_test_new", "two", true),
 			},
 			{
 				// A change on the device shows in the plan.
 				PreConfig: func() {
-					if err := device.SetSetting(ctx, adb, "secure", 0, "androidix_new", "by hand", true); err != nil {
+					if err := device.SetSetting(ctx, adb, "secure", 0, "adb_test_new", "by hand", true); err != nil {
 						t.Fatal(err)
 					}
 				},
@@ -156,13 +156,13 @@ resource "androidix_setting" "prior" {
 			},
 			{
 				Config: settings("two"),
-				Check:  settingIs(adb, "secure", 0, "androidix_new", "two", true),
+				Check:  settingIs(adb, "secure", 0, "adb_test_new", "two", true),
 			},
 		},
 		// Removing the resources puts back what the device had.
 		CheckDestroy: resource.ComposeTestCheckFunc(
-			settingIs(adb, "secure", 0, "androidix_new", "", false),
-			settingIs(adb, "secure", 10, "androidix_prior", "before", true),
+			settingIs(adb, "secure", 0, "adb_test_new", "", false),
+			settingIs(adb, "secure", 10, "adb_test_prior", "before", true),
 		),
 	})
 }
@@ -176,10 +176,10 @@ func TestAccSettingRefusesAUserForAGlobalSetting(t *testing.T) {
 		ProtoV6ProviderFactories: factories,
 		Steps: []resource.TestStep{{
 			Config: config(adb.Serial, `
-resource "androidix_setting" "global" {
+resource "adb_setting" "global" {
   namespace = "global"
   user      = 10
-  key       = "androidix_global"
+  key       = "adb_test_global"
   value     = "1"
 }
 `),
@@ -205,14 +205,14 @@ func TestAccPackage(t *testing.T) {
 	}
 	apps := func(egg string) string {
 		return config(adb.Serial, fmt.Sprintf(`
-resource "androidix_package" "egg" {
+resource "adb_package" "egg" {
   package = "com.android.egg"
   user    = 10
   state   = %q
 }
 
 # The restricted profile gets an app that only the owner has.
-resource "androidix_package" "test_app" {
+resource "adb_package" "test_app" {
   package = %q
   user    = 10
   state   = "enabled"
@@ -228,8 +228,8 @@ resource "androidix_package" "test_app" {
 				Check: resource.ComposeTestCheckFunc(
 					appIs(adb, "com.android.egg", 10, device.Disabled),
 					appIs(adb, testApp, 10, device.Enabled),
-					resource.TestCheckResourceAttr("androidix_package.egg", "prior_state", "default"),
-					resource.TestCheckResourceAttr("androidix_package.test_app", "prior_state", "uninstalled"),
+					resource.TestCheckResourceAttr("adb_package.egg", "prior_state", "default"),
+					resource.TestCheckResourceAttr("adb_package.test_app", "prior_state", "uninstalled"),
 				),
 			},
 			{
@@ -274,7 +274,7 @@ func TestAccPackageKeepsTheLastCopy(t *testing.T) {
 		ProtoV6ProviderFactories: factories,
 		Steps: []resource.TestStep{{
 			Config: config(adb.Serial, fmt.Sprintf(`
-resource "androidix_package" "test_app" {
+resource "adb_package" "test_app" {
   package = %q
   state   = "uninstalled"
 }
@@ -294,7 +294,7 @@ func TestAccPackageRefusesAUserTheDeviceLacks(t *testing.T) {
 	adb := emulator(t)
 	app := func(user int) string {
 		return config(adb.Serial, fmt.Sprintf(`
-resource "androidix_package" "egg" {
+resource "adb_package" "egg" {
   package = "com.android.egg"
   user    = %d
   state   = "disabled"

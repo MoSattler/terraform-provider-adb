@@ -15,10 +15,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"github.com/MoSattler/androidix/internal/device"
+	"github.com/MoSattler/terraform-provider-adb/internal/device"
 )
 
-// pkg is the resource androidix_package: an app's state for one user. It keeps the state that it
+// pkg is the resource adb_package: an app's state for one user. It keeps the state that it
 // replaced and puts it back when it is removed.
 type pkg struct {
 	sh device.Shell

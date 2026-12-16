@@ -9,7 +9,7 @@ import (
 	"sync"
 )
 
-// fake is a device that answers the dumpsys, pm and settings commands that Androidix runs, the way
+// fake is a device that answers the dumpsys, pm and settings commands that the provider runs, the way
 // Android 11 answers them.
 type fake struct {
 	mu       sync.Mutex

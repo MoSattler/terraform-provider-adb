@@ -1,4 +1,4 @@
-# Androidix
+# terraform-provider-adb
 
 An OpenTofu provider that configures an Android device over ADB. A device's settings and apps are
 declared in code: `tofu plan` shows how the device differs, `tofu apply` makes it match, and
@@ -7,23 +7,23 @@ removing a declaration undoes it.
 ```hcl
 terraform {
   required_providers {
-    androidix = { source = "mosattler/androidix" }
+    adb = { source = "mosattler/adb" }
   }
 }
 
-provider "androidix" {
+provider "adb" {
   serial = "192.168.1.120:5555"
 }
 
 # Tailscale is the VPN that is always on, from the next restart.
-resource "androidix_setting" "always_on_vpn" {
+resource "adb_setting" "always_on_vpn" {
   namespace = "secure"
   key       = "always_on_vpn_app"
   value     = "com.tailscale.ipn"
 }
 
 # The restricted profile, user 10, has DAZN.
-resource "androidix_package" "dazn_in_profile" {
+resource "adb_package" "dazn_in_profile" {
   package = "com.dazn"
   user    = 10
   state   = "enabled"
@@ -36,11 +36,11 @@ resource "androidix_package" "dazn_in_profile" {
 - **Converges.** An apply makes the device match what is declared.
 - **Shows drift.** A plan reads the device and shows each difference, also one made by hand.
 - **Reversible.** Removing a declaration puts back what the device had before it. `tofu destroy`
-  leaves the device as Androidix found it, but for what Android drops when an app is uninstalled
-  for a user: see `androidix_package`.
-- **Nothing on the device.** Androidix installs nothing there and needs no server or cloud. A
+  leaves the device as the provider found it, but for what Android drops when an app is uninstalled
+  for a user: see `adb_package`.
+- **Nothing on the device.** The provider installs nothing there and needs no server or cloud. A
   computer with ADB is all it takes.
-- **Only the computer gets in.** Androidix acts through the ADB shell, which only a computer that
+- **Only the computer gets in.** The provider acts through the ADB shell, which only a computer that
   the device has authorised can open. Network debugging doesn't encrypt the connection, so apply
   only on a network you trust.
 - **Built from source.** Nix builds the provider.
@@ -49,8 +49,8 @@ resource "androidix_package" "dazn_in_profile" {
 
 | Resource | Declares |
 |---|---|
-| `androidix_setting` | A value in Android's global, secure or system settings, for one user. |
-| `androidix_package` | Whether an installed app is enabled, disabled or uninstalled for one user. |
+| `adb_setting` | A value in Android's global, secure or system settings, for one user. |
+| `adb_package` | Whether an installed app is enabled, disabled or uninstalled for one user. |
 
 - A setting takes effect when Android next reads it. Android reads some only when it starts, such
   as `always_on_vpn_app`: they take effect at the next restart.
@@ -62,7 +62,7 @@ resource "androidix_package" "dazn_in_profile" {
 
 ## What it can't declare
 
-Androidix can do what the ADB shell may do, and no more.
+The provider can do what the ADB shell may do, and no more.
 
 - **Other apps' managed configurations**, such as the apps that Tailscale tunnels. Only a device
   owner app can set them, and Android TV devices such as the NVIDIA Shield can't have one: they
@@ -74,13 +74,13 @@ Androidix can do what the ADB shell may do, and no more.
 
 ## Design
 
-- **OpenTofu does the bookkeeping.** Plan, apply, state and removal are OpenTofu's. Androidix only
-  says how to read and change each kind of thing.
+- **OpenTofu does the bookkeeping.** Plan, apply, state and removal are OpenTofu's. The provider
+  only says how to read and change each kind of thing.
 - **Each resource keeps what it replaced.** Create reads the device's value before changing it and
   keeps it in the state. Delete puts that value back.
 - **Every change is checked.** `pm` and `settings` don't always fail when a change doesn't happen,
   so every change is read back from the device.
-- **No app is lost.** Androidix refuses to uninstall an app for its last user, which would delete
+- **No app is lost.** The provider refuses to uninstall an app for its last user, which would delete
   the app from the device. It changes one app at a time, so that check holds while OpenTofu
   applies resources in parallel.
 - **A failed change keeps what it replaced.** Create saves the prior value before it changes the

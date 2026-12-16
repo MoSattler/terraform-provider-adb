@@ -25,7 +25,7 @@
       ];
     in
     {
-      # The provider, laid out for OpenTofu: opentofu.withPlugins (p: [ androidix ]) finds it.
+      # The provider, laid out for OpenTofu: opentofu.withPlugins (p: [ terraform-provider-adb ]) finds it.
       packages = lib.genAttrs systems (system: {
         default = nixpkgs.legacyPackages.${system}.callPackage ./package.nix { };
       });
@@ -50,9 +50,9 @@
             in
             pkgs.mkShell {
               packages = tools pkgs ++ [ pkgs.jdk17_headless ];
-              ANDROIDIX_SDK = android.sdk;
-              ANDROIDIX_ABI = android.abi;
-              ANDROIDIX_TESTAPP = android.testapp;
+              ADB_TEST_SDK = android.sdk;
+              ADB_TEST_ABI = android.abi;
+              ADB_TEST_APP = android.testapp;
             };
         }
       );

@@ -1,4 +1,4 @@
-module github.com/MoSattler/androidix
+module github.com/MoSattler/terraform-provider-adb
 
 go 1.27.4
 

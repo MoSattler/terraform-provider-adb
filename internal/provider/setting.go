@@ -15,10 +15,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"github.com/MoSattler/androidix/internal/device"
+	"github.com/MoSattler/terraform-provider-adb/internal/device"
 )
 
-// setting is the resource androidix_setting: one value in Android's settings. It keeps the value
+// setting is the resource adb_setting: one value in Android's settings. It keeps the value
 // that it replaced and puts it back when it is removed.
 type setting struct {
 	sh device.Shell

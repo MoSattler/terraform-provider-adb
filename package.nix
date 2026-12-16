@@ -7,7 +7,7 @@
 }:
 
 buildGoModule (finalAttrs: {
-  pname = "terraform-provider-androidix";
+  pname = "terraform-provider-adb";
   version = "0.1.0";
   src = lib.fileset.toSource {
     root = ./.;
@@ -35,14 +35,14 @@ buildGoModule (finalAttrs: {
   postInstall = ''
     dir=$out/libexec/terraform-providers/${finalAttrs.passthru.provider-source-address}/${finalAttrs.version}/''${GOOS}_''${GOARCH}
     mkdir -p "$dir"
-    mv $out/bin/androidix "$dir/terraform-provider-androidix_${finalAttrs.version}"
+    mv $out/bin/terraform-provider-adb "$dir/terraform-provider-adb_${finalAttrs.version}"
     rmdir $out/bin
   '';
 
-  passthru.provider-source-address = "registry.opentofu.org/mosattler/androidix";
+  passthru.provider-source-address = "registry.opentofu.org/mosattler/adb";
 
   meta = {
     description = "An OpenTofu provider that configures Android devices over ADB";
-    homepage = "https://github.com/MoSattler/androidix";
+    homepage = "https://github.com/MoSattler/terraform-provider-adb";
   };
 })

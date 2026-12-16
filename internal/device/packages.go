@@ -18,7 +18,7 @@ const (
 )
 
 // Default is the state of an app whose enabled setting is Android's default, the app's own.
-// Androidix keeps it as the state to put back, and never declares it.
+// The provider keeps it as the state to put back, and never declares it.
 const Default = "default"
 
 // States lists the states that an app can be declared to have.

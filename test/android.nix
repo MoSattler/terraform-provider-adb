@@ -18,13 +18,13 @@ in
   inherit abi sdk;
 
   # Signed with a key made for the build, which nothing else uses.
-  testapp = pkgs.runCommand "androidix-testapp.apk" { nativeBuildInputs = [ pkgs.jdk17_headless ]; } ''
+  testapp = pkgs.runCommand "adb-testapp.apk" { nativeBuildInputs = [ pkgs.jdk17_headless ]; } ''
     tools=${sdk}/build-tools/35.0.0
     $tools/aapt2 link --manifest ${./testapp/AndroidManifest.xml} \
       -I ${sdk}/platforms/android-30/android.jar -o unsigned.apk
     $tools/zipalign 4 unsigned.apk aligned.apk
-    keytool -genkeypair -keystore key.jks -storepass androidix -keypass androidix -alias test \
-      -keyalg RSA -keysize 2048 -validity 10000 -dname CN=androidix-test
-    $tools/apksigner sign --ks key.jks --ks-pass pass:androidix --out $out aligned.apk
+    keytool -genkeypair -keystore key.jks -storepass testapp -keypass testapp -alias test \
+      -keyalg RSA -keysize 2048 -validity 10000 -dname CN=adb-test
+    $tools/apksigner sign --ks key.jks --ks-pass pass:testapp --out $out aligned.apk
   '';
 }

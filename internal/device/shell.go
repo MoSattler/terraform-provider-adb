@@ -1,5 +1,5 @@
 // Package device reads and changes an Android device through its ADB shell. It is the only part of
-// Androidix that talks to the device.
+// provider that talks to the device.
 package device
 
 import (
