@@ -164,12 +164,11 @@ func has(ctx context.Context, sh Shell, pkg string, user int64, state string) (b
 	return u.installed && !u.hidden && u.setting == settingDefault, err
 }
 
-// app is what `dumpsys package` prints of an app: whether it came with the system, the folder of
-// its APK, and its state for each user of the device.
+// app is what `dumpsys package` prints of an app: whether it came with the system, and its state
+// for each user of the device.
 type app struct {
-	system   bool
-	codePath string
-	users    map[int64]appUser
+	system bool
+	users  map[int64]appUser
 }
 
 type appUser struct {
@@ -230,8 +229,6 @@ func readApp(ctx context.Context, sh Shell, pkg string) (app, error) {
 		case !inBlock:
 		case strings.HasPrefix(line, "    pkgFlags=["):
 			a.system = strings.Contains(line, " SYSTEM ")
-		case strings.HasPrefix(line, "    codePath="):
-			a.codePath = strings.TrimPrefix(line, "    codePath=")
 		default:
 			match := userLine.FindStringSubmatch(line)
 			if match == nil {

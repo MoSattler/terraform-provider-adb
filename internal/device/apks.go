@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -11,17 +13,30 @@ import (
 // the APK's resource leaves it there.
 const Installed = "installed"
 
-// APK returns the SHA-256 of the APK that the device holds of an app, in hex: the base.apk in its
-// folder, which is the same for every user. Android keeps the installed file as it was.
+// APK returns the SHA-256 of the APK that the device holds of an app, in hex, which is the same
+// for every user. Android keeps the installed file as it was.
 func APK(ctx context.Context, sh Shell, pkg string) (string, error) {
 	a, err := readApp(ctx, sh, pkg)
 	if err != nil {
 		return "", err
 	}
-	if a.codePath == "" {
-		return "", fmt.Errorf("dumpsys package %s printed no codePath", pkg)
+	// pm path answers only for a user who has the app. It prints the base APK first, then any
+	// splits: an app that came with the device has its APK under a name of its own.
+	users := slices.Sorted(maps.Keys(a.users))
+	i := slices.IndexFunc(users, func(u int64) bool { return a.users[u].installed && !a.users[u].hidden })
+	if i < 0 {
+		return "", fmt.Errorf("no user of the device has %s", pkg)
 	}
-	out, err := sh.Run(ctx, "sha256sum", a.codePath+"/base.apk")
+	out, err := sh.Run(ctx, "pm", "path", "--user", id(users[i]), pkg)
+	if err != nil {
+		return "", err
+	}
+	line, _, _ := strings.Cut(out, "\n")
+	file, ok := strings.CutPrefix(strings.TrimSpace(line), "package:")
+	if !ok {
+		return "", fmt.Errorf("pm path %s printed %q", pkg, out)
+	}
+	out, err = sh.Run(ctx, "sha256sum", file)
 	if err != nil {
 		return "", err
 	}

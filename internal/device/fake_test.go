@@ -58,6 +58,8 @@ func (f *fake) Run(_ context.Context, args ...string) (string, error) {
 		return f.dumpsys(args[2]), nil
 	case len(args) >= 3 && args[0] == "pm" && args[1] == "list" && args[2] == "packages":
 		return f.list(args[3:])
+	case len(args) == 5 && args[0] == "pm" && args[1] == "path" && args[2] == "--user":
+		return f.path(args[4], args[3])
 	case len(args) == 5 && args[0] == "pm" && args[2] == "--user":
 		return f.change(args[1], args[4], args[3])
 	case len(args) == 6 && args[0] == "pm" && args[1] == "uninstall" && args[2] == "-k":
@@ -81,14 +83,14 @@ func (f *fake) dumpsys(pkg string) string {
 		if a.system {
 			flags = "SYSTEM " + flags
 		}
-		fmt.Fprintf(&b, "  Package [%s] (9ad5fee):\n    userId=10101\n    pkgFlags=[ %s ]\n    codePath=%s\n", pkg, flags, codePath(pkg))
+		fmt.Fprintf(&b, "  Package [%s] (9ad5fee):\n    userId=10101\n    pkgFlags=[ %s ]\n", pkg, flags)
 		for _, u := range f.users {
 			fmt.Fprintf(&b, "    User %d: ceDataInode=711 installed=%v hidden=%v suspended=false distractionFlags=0 stopped=false notLaunched=false enabled=%d instant=false virtual=false\n",
 				u, a.installed[u], a.hidden[u], a.setting[u])
 			b.WriteString("      gids=[3003]\n")
 		}
 		// An updated system app's earlier version, which says nothing of the current one.
-		fmt.Fprintf(&b, "\nHidden system packages:\n  Package [%s] (841c325):\n    pkgFlags=[ SYSTEM HAS_CODE ]\n    codePath=/system/app/%s\n", pkg, pkg)
+		fmt.Fprintf(&b, "\nHidden system packages:\n  Package [%s] (841c325):\n    pkgFlags=[ SYSTEM HAS_CODE ]\n", pkg)
 		for _, u := range f.users {
 			fmt.Fprintf(&b, "    User %d: ceDataInode=0 installed=true hidden=false suspended=false enabled=0\n", u)
 		}
@@ -183,14 +185,31 @@ func (f *fake) setting(user, command string, args []string) (string, error) {
 	return "", fmt.Errorf("fake: unknown settings command %s", command)
 }
 
-// codePath is the folder of an app's APK, which Android names at random.
-func codePath(pkg string) string {
-	return "/data/app/~~5-K9xAu1js_b1NOfwn8zNA==/" + pkg + "-ptJOfU10z70ifW_7PqRicQ=="
+// apkPath is the file of an app's APK. Android names the folder of a downloaded app at random,
+// and an app that came with the device keeps its APK under a name of its own.
+func apkPath(pkg string, system bool) string {
+	if system {
+		return "/system/app/" + pkg + "/" + pkg + ".apk"
+	}
+	return "/data/app/~~5-K9xAu1js_b1NOfwn8zNA==/" + pkg + "-ptJOfU10z70ifW_7PqRicQ==/base.apk"
+}
+
+// path answers pm path, which knows an app only for a user who has it.
+func (f *fake) path(pkg, userArg string) (string, error) {
+	user, err := strconv.ParseInt(userArg, 10, 64)
+	if err != nil {
+		return "", err
+	}
+	a, ok := f.apps[pkg]
+	if !ok || !a.installed[user] || a.hidden[user] {
+		return "", fmt.Errorf("exit status 1")
+	}
+	return "package:" + apkPath(pkg, a.system) + "\n", nil
 }
 
 func (f *fake) sha256sum(file string) (string, error) {
 	for pkg, a := range f.apps {
-		if file == codePath(pkg)+"/base.apk" {
+		if file == apkPath(pkg, a.system) {
 			return a.apk + "  " + file + "\n", nil
 		}
 	}

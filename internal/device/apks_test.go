@@ -24,12 +24,17 @@ func apkFile(t *testing.T, dev *fake, pkg, version string) (string, string) {
 	return file, sum
 }
 
-// The device holds one APK of an app for all its users, also for those without the app.
+// The device holds one APK of an app for all its users, also for those without the app. An app
+// that came with the device keeps its APK under a name of its own.
 func TestAPK(t *testing.T) {
 	dev := newFake(0, 10)
 	dev.install("com.example.tv", false, 10).apk = strings.Repeat("a", 64)
 	if got, err := APK(ctx, dev, "com.example.tv"); err != nil || got != strings.Repeat("a", 64) {
 		t.Errorf("an app that only user 10 has: %q, %v", got, err)
+	}
+	dev.install("com.example.launcher", true, 0).apk = strings.Repeat("b", 64)
+	if got, err := APK(ctx, dev, "com.example.launcher"); err != nil || got != strings.Repeat("b", 64) {
+		t.Errorf("an app that came with the device: %q, %v", got, err)
 	}
 	if _, err := APK(ctx, dev, "com.example.player"); !errors.Is(err, ErrNotOnDevice) {
 		t.Errorf("an app that isn't on the device: %v", err)

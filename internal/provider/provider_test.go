@@ -557,3 +557,14 @@ func TestAccAPKRefusesAnAPKOfAnotherApp(t *testing.T) {
 		CheckDestroy: apkIs(adb, testAPK, ""),
 	})
 }
+
+// An app that came with the device keeps its APK under its own name.
+func TestAccAPKOfAnAppThatCameWithTheDevice(t *testing.T) {
+	if os.Getenv("TF_ACC") == "" {
+		t.Skip("TF_ACC is not set")
+	}
+	adb := emulator(t)
+	if _, err := device.APK(context.Background(), adb, "com.android.egg"); err != nil {
+		t.Error(err)
+	}
+}
