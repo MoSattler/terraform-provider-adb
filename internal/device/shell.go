@@ -15,6 +15,13 @@ type Shell interface {
 	Run(ctx context.Context, args ...string) (string, error)
 }
 
+// Device is a device's shell, and the way to install an APK file of this computer on it.
+type Device interface {
+	Shell
+	// Install installs an APK file for one user, over the app's APK if the device has one.
+	Install(ctx context.Context, file string, user int64) error
+}
+
 // ADB is the shell of the device with this serial, reached through the adb on PATH. A serial with
 // a port, such as 192.0.2.10:5555, is a device on the network.
 type ADB struct {
@@ -25,6 +32,14 @@ type ADB struct {
 // device's sh, so each argument is quoted for sh first.
 func (a ADB) Run(ctx context.Context, args ...string) (string, error) {
 	return a.adb(ctx, "shell", quoteAll(args))
+}
+
+// Install installs an APK file for one user, over the app's APK if the device has one. adb sends
+// the whole file before it returns: an incremental install would read the rest from this computer
+// later.
+func (a ADB) Install(ctx context.Context, file string, user int64) error {
+	_, err := a.adb(ctx, "install", "-r", "--no-incremental", "--user", id(user), file)
+	return err
 }
 
 // Connect makes sure that adb reaches the device and that the device accepts this computer.

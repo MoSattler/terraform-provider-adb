@@ -2,7 +2,9 @@ package device
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +18,7 @@ type fake struct {
 	users    []int64
 	apps     map[string]*fakeApp
 	settings map[string]string // "namespace user key" to value
+	apks     map[string]string // an APK file's SHA-256 to the app that it is of
 	ignore   bool              // take no change, as a device that refuses one quietly
 }
 
@@ -25,14 +28,16 @@ type fakeApp struct {
 	installed   map[int64]bool
 	hidden      map[int64]bool
 	setting     map[int64]int
+	apk         string // the SHA-256 of the APK that the device holds of the app
 }
 
 func newFake(users ...int64) *fake {
-	return &fake{users: users, apps: map[string]*fakeApp{}, settings: map[string]string{}}
+	return &fake{users: users, apps: map[string]*fakeApp{}, settings: map[string]string{}, apks: map[string]string{}}
 }
 
 func (f *fake) install(pkg string, system bool, users ...int64) *fakeApp {
-	a := &fakeApp{system: system, installed: map[int64]bool{}, hidden: map[int64]bool{}, setting: map[int64]int{}}
+	a := &fakeApp{system: system, installed: map[int64]bool{}, hidden: map[int64]bool{}, setting: map[int64]int{},
+		apk: fmt.Sprintf("%x", sha256.Sum256([]byte(pkg)))}
 	for _, u := range users {
 		a.installed[u] = true
 	}
@@ -59,6 +64,10 @@ func (f *fake) Run(_ context.Context, args ...string) (string, error) {
 		return f.change("uninstall", args[5], args[4])
 	case len(args) >= 5 && args[0] == "settings" && args[1] == "--user":
 		return f.setting(args[2], args[3], args[4:])
+	case len(args) == 2 && args[0] == "sha256sum":
+		return f.sha256sum(args[1])
+	case len(args) == 3 && args[0] == "pm" && args[1] == "uninstall":
+		return f.remove(args[2])
 	}
 	return "", fmt.Errorf("fake: unknown command %q", strings.Join(args, " "))
 }
@@ -72,14 +81,14 @@ func (f *fake) dumpsys(pkg string) string {
 		if a.system {
 			flags = "SYSTEM " + flags
 		}
-		fmt.Fprintf(&b, "  Package [%s] (9ad5fee):\n    userId=10101\n    pkgFlags=[ %s ]\n", pkg, flags)
+		fmt.Fprintf(&b, "  Package [%s] (9ad5fee):\n    userId=10101\n    pkgFlags=[ %s ]\n    codePath=%s\n", pkg, flags, codePath(pkg))
 		for _, u := range f.users {
 			fmt.Fprintf(&b, "    User %d: ceDataInode=711 installed=%v hidden=%v suspended=false distractionFlags=0 stopped=false notLaunched=false enabled=%d instant=false virtual=false\n",
 				u, a.installed[u], a.hidden[u], a.setting[u])
 			b.WriteString("      gids=[3003]\n")
 		}
 		// An updated system app's earlier version, which says nothing of the current one.
-		fmt.Fprintf(&b, "\nHidden system packages:\n  Package [%s] (841c325):\n    pkgFlags=[ SYSTEM HAS_CODE ]\n", pkg)
+		fmt.Fprintf(&b, "\nHidden system packages:\n  Package [%s] (841c325):\n    pkgFlags=[ SYSTEM HAS_CODE ]\n    codePath=/system/app/%s\n", pkg, pkg)
 		for _, u := range f.users {
 			fmt.Fprintf(&b, "    User %d: ceDataInode=0 installed=true hidden=false suspended=false enabled=0\n", u)
 		}
@@ -172,4 +181,55 @@ func (f *fake) setting(user, command string, args []string) (string, error) {
 		return "Deleted 1 rows\n", nil
 	}
 	return "", fmt.Errorf("fake: unknown settings command %s", command)
+}
+
+// codePath is the folder of an app's APK, which Android names at random.
+func codePath(pkg string) string {
+	return "/data/app/~~5-K9xAu1js_b1NOfwn8zNA==/" + pkg + "-ptJOfU10z70ifW_7PqRicQ=="
+}
+
+func (f *fake) sha256sum(file string) (string, error) {
+	for pkg, a := range f.apps {
+		if file == codePath(pkg)+"/base.apk" {
+			return a.apk + "  " + file + "\n", nil
+		}
+	}
+	return "", fmt.Errorf("sha256sum: %s: No such file or directory", file)
+}
+
+func (f *fake) remove(pkg string) (string, error) {
+	if _, ok := f.apps[pkg]; !ok {
+		return "", fmt.Errorf("Failure [DELETE_FAILED_INTERNAL_ERROR]")
+	}
+	if !f.ignore {
+		delete(f.apps, pkg)
+	}
+	return "Success\n", nil
+}
+
+// Install installs an APK file that the test has listed in apks, as adb install does: the app
+// becomes installed and enabled for the user, and the other users keep their state.
+func (f *fake) Install(_ context.Context, file string, user int64) error {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	sum := fmt.Sprintf("%x", sha256.Sum256(data))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	pkg, ok := f.apks[sum]
+	if !ok {
+		return fmt.Errorf("adb: failed to install %s: Failure [INSTALL_PARSE_FAILED_NOT_APK]", file)
+	}
+	if f.ignore {
+		return nil
+	}
+	a, ok := f.apps[pkg]
+	if !ok {
+		a = f.install(pkg, false)
+	}
+	a.apk = sum
+	a.installed[user] = true
+	a.setting[user] = settingDefault
+	return nil
 }

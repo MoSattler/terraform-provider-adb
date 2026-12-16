@@ -1,4 +1,4 @@
-<!-- An app that does nothing: the downloaded app of the acceptance tests. -->
+<!-- An app that does nothing: the downloaded apps of the acceptance tests are built from it. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="adb.testapp" android:versionCode="1" android:versionName="1">
   <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="30" />

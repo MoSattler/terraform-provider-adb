@@ -38,17 +38,24 @@ home=$(mktemp -d)
 trap 'adb -s "$serial" emu kill > /dev/null 2>&1 || true; wait; rm -rf "$home"' EXIT
 export ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_AVD_HOME="$home"
 
-# The test app, signed with a key made for this run, which nothing else uses.
-"$tools/aapt2" link --manifest test/testapp/AndroidManifest.xml \
-  -I "$ANDROID_HOME/platforms/android-30/android.jar" -o "$home/unsigned.apk"
-"$tools/zipalign" 4 "$home/unsigned.apk" "$home/aligned.apk"
+# The test apps, signed with a key made for this run, which nothing else uses: adb.testapp, and two
+# versions of adb.testapk, which the tests of adb_apk install.
 keytool -genkeypair -keystore "$home/key.jks" -storepass testapp -keypass testapp -alias test \
   -keyalg RSA -keysize 2048 -validity 10000 -dname CN=adb-test 2> "$home/keytool.log" || {
   cat "$home/keytool.log" >&2
   exit 1
 }
-"$tools/apksigner" sign --ks "$home/key.jks" --ks-pass pass:testapp --out "$home/testapp.apk" \
-  "$home/aligned.apk"
+app() {
+  "$tools/aapt2" link --manifest test/testapp/AndroidManifest.xml \
+    -I "$ANDROID_HOME/platforms/android-30/android.jar" --rename-manifest-package "$1" \
+    --version-code "$2" --version-name "$2" --replace-version -o "$home/unsigned.apk"
+  "$tools/zipalign" -f 4 "$home/unsigned.apk" "$home/aligned.apk"
+  "$tools/apksigner" sign --ks "$home/key.jks" --ks-pass pass:testapp --out "$3" \
+    "$home/aligned.apk"
+}
+app adb.testapp 1 "$home/testapp.apk"
+app adb.testapk 1 "$home/testapk-1.apk"
+app adb.testapk 2 "$home/testapk-2.apk"
 
 echo no | avdmanager -s create avd -n adb-test \
   -k "$image" > /dev/null
@@ -74,6 +81,6 @@ adb -s "$serial" shell pm create-user --restricted 'Restricted Profile' | grep -
 }
 adb -s "$serial" install --user 0 "$home/testapp.apk" > /dev/null
 
-TF_ACC=1 ADB_TEST_SERIAL=$serial TF_ACC_TERRAFORM_PATH=$tofu \
+TF_ACC=1 ADB_TEST_SERIAL=$serial ADB_TEST_APKS=$home TF_ACC_TERRAFORM_PATH=$tofu \
   TF_ACC_PROVIDER_HOST=registry.opentofu.org TF_ACC_PROVIDER_NAMESPACE=mosattler \
   go test -count=1 "$@" ./...

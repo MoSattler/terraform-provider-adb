@@ -77,7 +77,7 @@ func (r *pkg) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource
 }
 
 func (r *pkg) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	r.sh = shellOf(req.ProviderData, &resp.Diagnostics)
+	r.sh = deviceOf(req.ProviderData, &resp.Diagnostics)
 }
 
 func (r *pkg) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {

@@ -15,11 +15,18 @@ provider "adb" {
   serial = "192.0.2.10:5555"
 }
 
+# Tailscale, from the APK that its maker publishes.
+resource "adb_apk" "tailscale" {
+  package = "com.tailscale.ipn"
+  url     = "https://pkgs.tailscale.com/stable/tailscale-android-universal-1.106.7.apk"
+  sha256  = "de7e58c3c3fbda418580a9048a5d4e12edebf57990ac2c2aa44ddc78f3109463"
+}
+
 # Tailscale is the VPN that is always on, from the next restart.
 resource "adb_setting" "always_on_vpn" {
   namespace = "secure"
   key       = "always_on_vpn_app"
-  value     = "com.tailscale.ipn"
+  value     = adb_apk.tailscale.package
 }
 
 # The restricted profile, user 10, has YouTube.
@@ -37,9 +44,9 @@ resource "adb_package" "youtube_in_profile" {
 - **Shows drift.** A plan reads the device and shows each difference, also one made by hand.
 - **Reversible.** Removing a declaration puts back what the device had before it. `tofu destroy`
   leaves the device as the provider found it, but for what Android drops when an app is uninstalled
-  for a user: see `adb_package`.
-- **Nothing on the device.** The provider installs nothing there and needs no server or cloud. A
-  computer with ADB is all it takes.
+  for a user, and for an app that the device had, which keeps the version that `adb_apk` installed.
+- **Nothing of its own on the device.** The provider installs only the apps that are declared, and
+  needs no server or cloud of its own. A computer with ADB is all it takes.
 - **Only the computer gets in.** The provider acts through the ADB shell, which only a computer that
   the device has authorised can open. Network debugging doesn't encrypt the connection, so apply
   only on a network you trust.
@@ -52,6 +59,7 @@ resource "adb_package" "youtube_in_profile" {
 |---|---|
 | `adb_setting` | A value in Android's global, secure or system settings, for one user. |
 | `adb_package` | Whether an installed app is enabled, disabled or uninstalled for one user. |
+| `adb_apk` | An app from an APK file that its maker publishes, at the version with this SHA-256. |
 
 - A setting takes effect when Android next reads it. Android reads some only when it starts, such
   as `always_on_vpn_app`: they take effect at the next restart.
@@ -60,6 +68,12 @@ resource "adb_package" "youtube_in_profile" {
   ask to sign in again. Disabling keeps them.
 - An app whose state Android set itself, hidden or disabled until used, is refused: the shell
   can't put that state back.
+- `adb_apk` downloads the APK to the computer and installs it only if its SHA-256 is the declared
+  one. A plan shows an APK on the device that differs, such as one that an app store updated.
+- A new app goes to user 0, the device's owner, and `adb_package` gives it to others. An update
+  leaves each user's state of the app as it was. Android refuses an older version than the
+  device's.
+- Removing an `adb_apk` uninstalls the app with its data, if the device didn't have it before.
 
 ## What it can't declare
 
@@ -71,6 +85,8 @@ The provider can do what the ADB shell may do, and no more.
   owner. Set these in the app.
 - **Hidden apps and user restrictions.** They need the permission `MANAGE_USERS`, which the shell
   lacks. Disable or uninstall the app for that user instead.
+- **Apps from the Play Store.** It gives its apps only to its own app on the device. `adb_apk`
+  installs apps whose makers publish an APK file.
 - **Settings inside apps and signing in to them.**
 
 ## Design
@@ -81,9 +97,10 @@ The provider can do what the ADB shell may do, and no more.
   keeps it in the state. Delete puts that value back.
 - **Every change is checked.** `pm` and `settings` don't always fail when a change doesn't happen,
   so every change is read back from the device.
-- **No app is lost.** The provider refuses to uninstall an app for its last user, which would delete
-  the app from the device. It changes one app at a time, so that check holds while OpenTofu
-  applies resources in parallel.
+- **No app is lost.** The provider deletes an app from the device only if it installed the app
+  from an APK, which it can download again. It refuses to uninstall any other app for its last
+  user. It changes one app at a time, so that this check holds while OpenTofu applies resources in
+  parallel.
 - **A failed change keeps what it replaced.** Create saves the prior value before it changes the
   device. If the change fails, OpenTofu keeps the resource as tainted, and replacing it puts the
   prior value back first.
@@ -96,7 +113,7 @@ main.go               serves the provider to OpenTofu
 internal/provider/    the provider and its resources: what OpenTofu sees
 internal/device/      reading and changing the device over ADB
 .goreleaser.yml       the release, as the OpenTofu registry reads it
-test/                 the emulator and test app of the acceptance tests
+test/                 the emulator and test apps of the acceptance tests
 ```
 
 ## Setup on the device
@@ -118,10 +135,10 @@ The unit tests take Go:
 go test ./...
 ```
 
-`test/acceptance` runs the tests on an Android 11 emulator that it starts and stops, with a
-restricted profile and a downloaded app. It also takes OpenTofu, a JDK and an Android SDK in
-`ANDROID_HOME`, and names the packages that the SDK lacks. The acceptance tests refuse a device
-that isn't an emulator, because they change it.
+`test/acceptance` builds the test apps and runs the tests on an Android 11 emulator that it starts
+and stops, with a restricted profile and a downloaded app. It also takes OpenTofu, a JDK and an
+Android SDK in `ANDROID_HOME`, and names the packages that the SDK lacks. The acceptance tests
+refuse a device that isn't an emulator, because they change it.
 
 ## Release
 

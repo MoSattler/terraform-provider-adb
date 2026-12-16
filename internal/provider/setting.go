@@ -80,7 +80,7 @@ func (r *setting) Schema(_ context.Context, _ resource.SchemaRequest, resp *reso
 }
 
 func (r *setting) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	r.sh = shellOf(req.ProviderData, &resp.Diagnostics)
+	r.sh = deviceOf(req.ProviderData, &resp.Diagnostics)
 }
 
 // ValidateConfig refuses a user for a global setting, which is the device's.

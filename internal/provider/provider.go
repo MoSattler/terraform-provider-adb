@@ -47,7 +47,7 @@ func (p *adbProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *
 	}
 }
 
-// Configure connects to the device and hands its shell to the resources.
+// Configure connects to the device and hands it to the resources.
 func (p *adbProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
 	var config providerModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
@@ -64,26 +64,25 @@ func (p *adbProvider) Configure(ctx context.Context, req provider.ConfigureReque
 		resp.Diagnostics.AddError("Can't reach the device", err.Error())
 		return
 	}
-	resp.ResourceData = device.Shell(adb)
+	resp.ResourceData = device.Device(adb)
 }
 
 func (p *adbProvider) Resources(_ context.Context) []func() resource.Resource {
-	return []func() resource.Resource{newSetting, newPackage}
+	return []func() resource.Resource{newSetting, newPackage, newAPK}
 }
 
 func (p *adbProvider) DataSources(_ context.Context) []func() datasource.DataSource {
 	return nil
 }
 
-// shellOf takes the device's shell from what Configure handed over. Before Configure has run, it
-// is nil.
-func shellOf(data any, diags interface{ AddError(string, string) }) device.Shell {
+// deviceOf takes the device from what Configure handed over. Before Configure has run, it is nil.
+func deviceOf(data any, diags interface{ AddError(string, string) }) device.Device {
 	if data == nil {
 		return nil
 	}
-	sh, ok := data.(device.Shell)
+	dev, ok := data.(device.Device)
 	if !ok {
-		diags.AddError("The provider is broken", "The provider handed the resource no device shell.")
+		diags.AddError("The provider is broken", "The provider handed the resource no device.")
 	}
-	return sh
+	return dev
 }
