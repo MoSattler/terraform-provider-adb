@@ -43,7 +43,8 @@ resource "adb_package" "youtube_in_profile" {
 - **Only the computer gets in.** The provider acts through the ADB shell, which only a computer that
   the device has authorised can open. Network debugging doesn't encrypt the connection, so apply
   only on a network you trust.
-- **Built from source.** Nix builds the provider.
+- **Installed like any provider.** `tofu init` installs it from the OpenTofu registry and checks
+  its signature.
 
 ## Resources
 
@@ -94,7 +95,7 @@ The provider can do what the ADB shell may do, and no more.
 main.go               serves the provider to OpenTofu
 internal/provider/    the provider and its resources: what OpenTofu sees
 internal/device/      reading and changing the device over ADB
-package.nix           the provider, laid out for opentofu.withPlugins
+.goreleaser.yml       the release, as the OpenTofu registry reads it
 test/                 the emulator and test app of the acceptance tests
 ```
 
@@ -111,12 +112,34 @@ accept it again. The global setting `adb_allowed_connection_time` sets that time
 
 ## Develop
 
+The unit tests take Go:
+
 ```sh
-nix develop
 go test ./...
 ```
 
 `test/acceptance` runs the tests with OpenTofu on an Android 11 emulator that it starts and stops,
-with a restricted profile and a downloaded app. Nix builds the emulator, which
-accepts the Android SDK's licence. The acceptance tests refuse a device that isn't an emulator,
-because they change it.
+with a restricted profile and a downloaded app. It also takes a JDK and an Android SDK in
+`ANDROID_HOME` with these packages, where an x86 computer has `x86_64` in place of `arm64-v8a`:
+
+```sh
+sdkmanager platform-tools emulator 'build-tools;35.0.0' 'platforms;android-30' \
+  'system-images;android-30;default;arm64-v8a'
+```
+
+The acceptance tests refuse a device that isn't an emulator, because they change it.
+
+## Release
+
+A release is a tag on `main`, such as `v0.1.0`, which GoReleaser builds, signs with the release key
+and publishes on GitHub. The OpenTofu registry lists it within about 30 minutes.
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+GITHUB_TOKEN=$(gh auth token) goreleaser release --clean
+```
+
+The release key's private half is only in the GPG keyring of the computer that made it. If it is
+lost, a new key goes to the registry through its form for provider keys, and its fingerprint into
+`.goreleaser.yml`.
