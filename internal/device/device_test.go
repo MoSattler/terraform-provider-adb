@@ -54,9 +54,9 @@ func TestSetSettingFailsWhenTheDeviceDoesNotTakeIt(t *testing.T) {
 
 func TestAppState(t *testing.T) {
 	dev := newFake(0, 10)
-	dev.install("com.dazn", false, 0, 10).setting[10] = settingDisabledUser
-	dev.install("com.dazn.beta", false, 0)
-	dev.install("com.github.damontecres.wholphin", false, 0)
+	dev.install("com.example.tv", false, 0, 10).setting[10] = settingDisabledUser
+	dev.install("com.example.tv.beta", false, 0)
+	dev.install("com.example.player", false, 0)
 	dev.install("com.android.inputmethod", true, 0).setting[0] = 4 // disabled until used
 	dev.install("com.off.by.itself", true, 0).offByItself = true
 	dev.install("com.hidden", true, 0, 10).hidden[10] = true
@@ -66,9 +66,9 @@ func TestAppState(t *testing.T) {
 		user int64
 		want string
 	}{
-		{"com.dazn", 0, Enabled},
-		{"com.dazn", 10, Disabled},
-		{"com.github.damontecres.wholphin", 10, Uninstalled},
+		{"com.example.tv", 0, Enabled},
+		{"com.example.tv", 10, Disabled},
+		{"com.example.player", 10, Uninstalled},
 		{"com.android.inputmethod", 0, Disabled},
 		{"com.off.by.itself", 0, Disabled},
 		{"com.hidden", 10, Uninstalled},
@@ -77,13 +77,13 @@ func TestAppState(t *testing.T) {
 			t.Errorf("%s for user %d: %q, %v; want %q", c.pkg, c.user, got, err, c.want)
 		}
 	}
-	// com.dazn.beta begins with com.dazn.bet but is another app.
-	if _, err := AppState(ctx, dev, "com.dazn.bet", 0); !errors.Is(err, ErrNotOnDevice) {
+	// com.example.tv.beta begins with com.example.tv.bet but is another app.
+	if _, err := AppState(ctx, dev, "com.example.tv.bet", 0); !errors.Is(err, ErrNotOnDevice) {
 		t.Errorf("an app that isn't on the device: %v", err)
 	}
 	// pm reads -1 as every user and -2 as the current one.
 	for _, user := range []int64{11, -1, -2} {
-		if _, err := AppState(ctx, dev, "com.dazn", user); !errors.Is(err, ErrNoUser) {
+		if _, err := AppState(ctx, dev, "com.example.tv", user); !errors.Is(err, ErrNoUser) {
 			t.Errorf("user %d, whom the device doesn't have: %v", user, err)
 		}
 	}
@@ -91,7 +91,7 @@ func TestAppState(t *testing.T) {
 
 func TestPriorState(t *testing.T) {
 	dev := newFake(0, 10)
-	a := dev.install("com.dazn", false, 0)
+	a := dev.install("com.example.tv", false, 0)
 	a.setting[0] = settingEnabled
 	dev.install("com.default", true, 0, 10).setting[10] = settingDisabledUser
 	dev.install("com.android.inputmethod", true, 0).setting[0] = 4
@@ -103,8 +103,8 @@ func TestPriorState(t *testing.T) {
 		user int64
 		want string
 	}{
-		{"com.dazn", 0, Enabled},
-		{"com.dazn", 10, Uninstalled},
+		{"com.example.tv", 0, Enabled},
+		{"com.example.tv", 10, Uninstalled},
 		{"com.default", 0, Default},
 		{"com.default", 10, Disabled},
 	} {
@@ -121,14 +121,14 @@ func TestPriorState(t *testing.T) {
 
 func TestSetAppState(t *testing.T) {
 	dev := newFake(0, 10)
-	dev.install("com.github.damontecres.wholphin", false, 0)
+	dev.install("com.example.player", false, 0)
 	dev.install("com.hidden", true, 0, 10).hidden[10] = true
 
 	for _, state := range []string{Disabled, Enabled, Uninstalled, Default, Disabled, Uninstalled} {
-		if err := SetAppState(ctx, dev, "com.github.damontecres.wholphin", 10, state); err != nil {
+		if err := SetAppState(ctx, dev, "com.example.player", 10, state); err != nil {
 			t.Fatalf("to %s: %v", state, err)
 		}
-		if got := dev.apps["com.github.damontecres.wholphin"]; state == Default && got.setting[10] != settingDefault {
+		if got := dev.apps["com.example.player"]; state == Default && got.setting[10] != settingDefault {
 			t.Fatalf("to %s: the setting is %d", state, got.setting[10])
 		}
 	}
@@ -139,33 +139,33 @@ func TestSetAppState(t *testing.T) {
 
 func TestSetAppStateRefusesUsersTheDeviceLacks(t *testing.T) {
 	dev := newFake(0, 10)
-	dev.install("com.dazn", false, 0)
+	dev.install("com.example.tv", false, 0)
 	for _, user := range []int64{11, -1, -2} {
-		if err := SetAppState(ctx, dev, "com.dazn", user, Uninstalled); !errors.Is(err, ErrNoUser) {
+		if err := SetAppState(ctx, dev, "com.example.tv", user, Uninstalled); !errors.Is(err, ErrNoUser) {
 			t.Errorf("user %d: %v", user, err)
 		}
 	}
-	if !dev.apps["com.dazn"].installed[0] {
+	if !dev.apps["com.example.tv"].installed[0] {
 		t.Error("the app is gone")
 	}
 }
 
 func TestSetAppStateKeepsTheLastCopy(t *testing.T) {
 	dev := newFake(0, 10)
-	dev.install("com.dazn", false, 0)
+	dev.install("com.example.tv", false, 0)
 	dev.install("com.google.android.tvlauncher", true, 0)
 
-	if err := SetAppState(ctx, dev, "com.dazn", 0, Uninstalled); err == nil {
+	if err := SetAppState(ctx, dev, "com.example.tv", 0, Uninstalled); err == nil {
 		t.Error("uninstalled a downloaded app for its last user")
 	}
-	if !dev.apps["com.dazn"].installed[0] {
+	if !dev.apps["com.example.tv"].installed[0] {
 		t.Error("the app is gone")
 	}
 	if err := SetAppState(ctx, dev, "com.google.android.tvlauncher", 0, Uninstalled); err != nil {
 		t.Errorf("a system app stays on the device: %v", err)
 	}
-	dev.apps["com.dazn"].installed[10] = true
-	if err := SetAppState(ctx, dev, "com.dazn", 0, Uninstalled); err != nil {
+	dev.apps["com.example.tv"].installed[10] = true
+	if err := SetAppState(ctx, dev, "com.example.tv", 0, Uninstalled); err != nil {
 		t.Errorf("another user has the app: %v", err)
 	}
 }
@@ -175,13 +175,13 @@ func TestSetAppStateKeepsTheLastCopy(t *testing.T) {
 func TestSetAppStateKeepsTheLastCopyInParallel(t *testing.T) {
 	for range 50 {
 		dev := newFake(0, 10)
-		dev.install("com.dazn", false, 0, 10)
+		dev.install("com.example.tv", false, 0, 10)
 		var wg sync.WaitGroup
 		for _, user := range []int64{0, 10} {
-			wg.Go(func() { SetAppState(ctx, dev, "com.dazn", user, Uninstalled) })
+			wg.Go(func() { SetAppState(ctx, dev, "com.example.tv", user, Uninstalled) })
 		}
 		wg.Wait()
-		if a := dev.apps["com.dazn"]; !a.installed[0] && !a.installed[10] {
+		if a := dev.apps["com.example.tv"]; !a.installed[0] && !a.installed[10] {
 			t.Fatal("both copies are gone")
 		}
 	}
@@ -189,15 +189,15 @@ func TestSetAppStateKeepsTheLastCopyInParallel(t *testing.T) {
 
 func TestSetAppStateFailsWhenTheDeviceDoesNotTakeIt(t *testing.T) {
 	dev := newFake(0)
-	dev.install("com.dazn", false, 0)
+	dev.install("com.example.tv", false, 0)
 	dev.ignore = true
-	if err := SetAppState(ctx, dev, "com.dazn", 0, Disabled); err == nil {
+	if err := SetAppState(ctx, dev, "com.example.tv", 0, Disabled); err == nil {
 		t.Error("no error for a change that the device didn't take")
 	}
 }
 
-// What the Shield prints of its launcher, an updated system app that the owner turned off.
-const shieldLauncher = `Key Set Manager:
+// What an Android TV device prints of its launcher, an updated system app that the owner turned off.
+const tvLauncher = `Key Set Manager:
   [com.google.android.tvlauncher]
       Signing KeySets: 23
 
@@ -226,7 +226,7 @@ type printed string
 func (p printed) Run(context.Context, ...string) (string, error) { return string(p), nil }
 
 func TestReadApp(t *testing.T) {
-	a, err := readApp(ctx, printed(shieldLauncher), "com.google.android.tvlauncher")
+	a, err := readApp(ctx, printed(tvLauncher), "com.google.android.tvlauncher")
 	if err != nil {
 		t.Fatal(err)
 	}

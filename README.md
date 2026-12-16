@@ -12,7 +12,7 @@ terraform {
 }
 
 provider "adb" {
-  serial = "192.168.1.120:5555"
+  serial = "192.0.2.10:5555"
 }
 
 # Tailscale is the VPN that is always on, from the next restart.
@@ -22,9 +22,9 @@ resource "adb_setting" "always_on_vpn" {
   value     = "com.tailscale.ipn"
 }
 
-# The restricted profile, user 10, has DAZN.
-resource "adb_package" "dazn_in_profile" {
-  package = "com.dazn"
+# The restricted profile, user 10, has YouTube.
+resource "adb_package" "youtube_in_profile" {
+  package = "com.google.android.youtube.tv"
   user    = 10
   state   = "enabled"
 }
@@ -65,7 +65,7 @@ resource "adb_package" "dazn_in_profile" {
 The provider can do what the ADB shell may do, and no more.
 
 - **Other apps' managed configurations**, such as the apps that Tailscale tunnels. Only a device
-  owner app can set them, and Android TV devices such as the NVIDIA Shield can't have one: they
+  owner app can set them, and many Android TV devices can't have one: they
   lack the feature `android.software.device_admin`, and without it Android refuses every device
   owner. Set these in the app.
 - **Hidden apps and user restrictions.** They need the permission `MANAGE_USERS`, which the shell
@@ -117,6 +117,6 @@ go test ./...
 ```
 
 `test/acceptance` runs the tests with OpenTofu on an Android 11 emulator that it starts and stops,
-set up like the Shield: a restricted profile and a downloaded app. Nix builds the emulator, which
+with a restricted profile and a downloaded app. Nix builds the emulator, which
 accepts the Android SDK's licence. The acceptance tests refuse a device that isn't an emulator,
 because they change it.

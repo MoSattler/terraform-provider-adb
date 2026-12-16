@@ -40,7 +40,7 @@ func (p *adbProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *
 		Attributes: map[string]schema.Attribute{
 			"serial": schema.StringAttribute{
 				Description: "The device's ADB serial. For a device on the network, its address " +
-					"and port, such as 192.168.1.120:5555.",
+					"and port, such as 192.0.2.10:5555.",
 				Required: true,
 			},
 		},

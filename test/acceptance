@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs all tests, the acceptance tests included, on an Android 11 emulator that it starts for them
-# and stops afterwards. The emulator is set up like the Shield: a restricted profile as user 10,
+# and stops afterwards. The emulator has a restricted profile as user 10,
 # and a downloaded app, adb.testapp, for user 0 only. Arguments go to go test.
 set -eu
 cd "$(dirname "$0")/.."

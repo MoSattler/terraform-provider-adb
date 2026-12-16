@@ -16,7 +16,7 @@ type Shell interface {
 }
 
 // ADB is the shell of the device with this serial, reached through the adb on PATH. A serial with
-// a port, such as 192.168.1.120:5555, is a device on the network.
+// a port, such as 192.0.2.10:5555, is a device on the network.
 type ADB struct {
 	Serial string
 }
