@@ -19,6 +19,18 @@ case $(uname -m) in
   arm64 | aarch64) abi=arm64-v8a ;;
   *) abi=x86_64 ;;
 esac
+image="system-images;android-30;default;$abi"
+
+# What the tests take from the SDK, by sdkmanager's names.
+missing=
+for package in platform-tools emulator "build-tools;35.0.0" "platforms;android-30" "$image"; do
+  [ -d "$ANDROID_HOME/$(echo "$package" | tr ";" /)" ] || missing="$missing '$package'"
+done
+command -v avdmanager > /dev/null || missing="$missing 'cmdline-tools;latest'"
+if [ -n "$missing" ]; then
+  echo "ANDROID_HOME lacks what the tests need. To add it: sdkmanager$missing" >&2
+  exit 1
+fi
 
 port=5590
 serial=emulator-$port
@@ -39,7 +51,7 @@ keytool -genkeypair -keystore "$home/key.jks" -storepass testapp -keypass testap
   "$home/aligned.apk"
 
 echo no | avdmanager -s create avd -n adb-test \
-  -k "system-images;android-30;default;$abi" > /dev/null
+  -k "$image" > /dev/null
 echo disk.dataPartition.size=2G >> "$home/adb-test.avd/config.ini"
 emulator -avd adb-test -port "$port" -no-window -no-audio \
   -no-snapshot -no-boot-anim -no-metrics -gpu swiftshader_indirect -memory 2048 > "$home/log" 2>&1 &

@@ -120,14 +120,8 @@ go test ./...
 
 `test/acceptance` runs the tests on an Android 11 emulator that it starts and stops, with a
 restricted profile and a downloaded app. It also takes OpenTofu, a JDK and an Android SDK in
-`ANDROID_HOME` with these packages, where an x86 computer has `x86_64` in place of `arm64-v8a`:
-
-```sh
-sdkmanager platform-tools emulator 'build-tools;35.0.0' 'platforms;android-30' \
-  'system-images;android-30;default;arm64-v8a'
-```
-
-The acceptance tests refuse a device that isn't an emulator, because they change it.
+`ANDROID_HOME`, and names the packages that the SDK lacks. The acceptance tests refuse a device
+that isn't an emulator, because they change it.
 
 ## Release
 
