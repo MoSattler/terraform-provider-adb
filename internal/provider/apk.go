@@ -104,15 +104,14 @@ func (r *apk) Create(ctx context.Context, req resource.CreateRequest, resp *reso
 		return
 	}
 	plan.PriorState = types.StringValue(prior)
-	// Saved before the change: if the install fails, OpenTofu keeps the resource as tainted, with
-	// what to put back.
-	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
+	// Saved only after the install: putting back "uninstalled" deletes the app with its data, which
+	// is right only once this resource has installed it.
 	if have != plan.SHA256.ValueString() {
-		r.install(ctx, plan, &resp.Diagnostics)
+		if r.install(ctx, plan, &resp.Diagnostics); resp.Diagnostics.HasError() {
+			return
+		}
 	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
 // Read takes the SHA-256 of the APK that the device holds, so a plan shows an APK that differs. An

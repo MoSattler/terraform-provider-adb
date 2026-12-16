@@ -103,7 +103,8 @@ The provider can do what the ADB shell may do, and no more.
   parallel.
 - **A failed change keeps what it replaced.** Create saves the prior value before it changes the
   device. If the change fails, OpenTofu keeps the resource as tainted, and replacing it puts the
-  prior value back first.
+  prior value back first. `adb_apk` saves it only after the install: putting back `uninstalled`
+  deletes the app with its data, which is right only for an app that it installed.
 - **One package talks to the device.** `internal/device` runs every command and quotes every
   argument for the device's shell. The schema checks names and user ids before that: `pm` reads
   user -1 as every user.

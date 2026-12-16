@@ -507,3 +507,34 @@ func TestAccAPKKeepsAnAppTheDeviceHad(t *testing.T) {
 		),
 	})
 }
+
+// A failed install records nothing: an app that reaches the device afterwards is the device's, and
+// stays when the resource goes.
+func TestAccAPKKeepsAnAppThatCameAfterAFailedInstall(t *testing.T) {
+	if os.Getenv("TF_ACC") == "" {
+		t.Skip("TF_ACC is not set")
+	}
+	adb := emulator(t)
+	url, sums := apks(t)
+	removeTestAPK(t, adb)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config:      apkConfig(adb.Serial, testAPK, url+"/testapk-2.apk", sums["testapk-1.apk"]),
+				ExpectError: regexp.MustCompile("has the SHA-256"),
+			},
+			{
+				PreConfig: func() {
+					if err := adb.Install(context.Background(), filepath.Join(os.Getenv("ADB_TEST_APKS"), "testapk-1.apk"), 0); err != nil {
+						t.Fatal(err)
+					}
+				},
+				Config: apkConfig(adb.Serial, testAPK, url+"/testapk-1.apk", sums["testapk-1.apk"]),
+				Check:  resource.TestCheckResourceAttr("adb_apk.test", "prior_state", "installed"),
+			},
+		},
+		CheckDestroy: apkIs(adb, testAPK, sums["testapk-1.apk"]),
+	})
+}
