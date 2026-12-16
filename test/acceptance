@@ -31,7 +31,10 @@ export ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_AVD_HOME="$home"
   -I "$ANDROID_HOME/platforms/android-30/android.jar" -o "$home/unsigned.apk"
 "$tools/zipalign" 4 "$home/unsigned.apk" "$home/aligned.apk"
 keytool -genkeypair -keystore "$home/key.jks" -storepass testapp -keypass testapp -alias test \
-  -keyalg RSA -keysize 2048 -validity 10000 -dname CN=adb-test 2> /dev/null
+  -keyalg RSA -keysize 2048 -validity 10000 -dname CN=adb-test 2> "$home/keytool.log" || {
+  cat "$home/keytool.log" >&2
+  exit 1
+}
 "$tools/apksigner" sign --ks "$home/key.jks" --ks-pass pass:testapp --out "$home/testapp.apk" \
   "$home/aligned.apk"
 
