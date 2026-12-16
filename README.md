@@ -118,8 +118,8 @@ The unit tests take Go:
 go test ./...
 ```
 
-`test/acceptance` runs the tests with OpenTofu on an Android 11 emulator that it starts and stops,
-with a restricted profile and a downloaded app. It also takes a JDK and an Android SDK in
+`test/acceptance` runs the tests on an Android 11 emulator that it starts and stops, with a
+restricted profile and a downloaded app. It also takes OpenTofu, a JDK and an Android SDK in
 `ANDROID_HOME` with these packages, where an x86 computer has `x86_64` in place of `arm64-v8a`:
 
 ```sh

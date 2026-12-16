@@ -8,6 +8,10 @@ if [ -z "${ANDROID_HOME:-}" ]; then
   echo 'ANDROID_HOME names no Android SDK. What the tests need: Develop in README.md.' >&2
   exit 1
 fi
+tofu=$(command -v tofu) || {
+  echo 'OpenTofu is not on PATH. What the tests need: Develop in README.md.' >&2
+  exit 1
+}
 PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH
 PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$PATH
 tools=$ANDROID_HOME/build-tools/35.0.0
@@ -55,6 +59,6 @@ adb -s "$serial" shell pm create-user --restricted 'Restricted Profile' | grep -
 }
 adb -s "$serial" install --user 0 "$home/testapp.apk" > /dev/null
 
-TF_ACC=1 ADB_TEST_SERIAL=$serial TF_ACC_TERRAFORM_PATH=$(command -v tofu) \
+TF_ACC=1 ADB_TEST_SERIAL=$serial TF_ACC_TERRAFORM_PATH=$tofu \
   TF_ACC_PROVIDER_HOST=registry.opentofu.org TF_ACC_PROVIDER_NAMESPACE=mosattler \
   go test -count=1 "$@" ./...
