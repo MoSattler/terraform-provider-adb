@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 )
@@ -13,6 +14,9 @@ import (
 // Shell runs a command in a device's shell and returns what the command printed.
 type Shell interface {
 	Run(ctx context.Context, args ...string) (string, error)
+	// RunInput runs a command with input on its standard input, which is for what no command line
+	// may show, such as a password: an error shows the command line.
+	RunInput(ctx context.Context, input string, args ...string) (string, error)
 }
 
 // Device is a device's shell, and the way to install an APK file of this computer on it.
@@ -33,6 +37,11 @@ type ADB struct {
 // device's sh, so each argument is quoted for sh first.
 func (a ADB) Run(ctx context.Context, args ...string) (string, error) {
 	return a.adb(ctx, "shell", quoteAll(args))
+}
+
+// RunInput runs a command in the device's shell with input on its standard input.
+func (a ADB) RunInput(ctx context.Context, input string, args ...string) (string, error) {
+	return a.adbInput(ctx, strings.NewReader(input), "shell", quoteAll(args))
 }
 
 // Install installs an APK file of an app for one user, over the app's APK if the device has one.
@@ -70,7 +79,13 @@ func (a ADB) Connect(ctx context.Context) error {
 }
 
 func (a ADB) adb(ctx context.Context, args ...string) (string, error) {
+	return a.adbInput(ctx, nil, args...)
+}
+
+// adbInput runs adb with input on its standard input, or none if input is nil.
+func (a ADB) adbInput(ctx context.Context, input io.Reader, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "adb", append([]string{"-s", a.Serial}, args...)...)
+	cmd.Stdin = input
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

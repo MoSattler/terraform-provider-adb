@@ -225,6 +225,8 @@ type printed string
 
 func (p printed) Run(context.Context, ...string) (string, error) { return string(p), nil }
 
+func (p printed) RunInput(context.Context, string, ...string) (string, error) { return string(p), nil }
+
 func TestReadApp(t *testing.T) {
 	a, err := readApp(ctx, printed(tvLauncher), "com.google.android.tvlauncher")
 	if err != nil {

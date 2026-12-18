@@ -68,7 +68,7 @@ func (p *adbProvider) Configure(ctx context.Context, req provider.ConfigureReque
 }
 
 func (p *adbProvider) Resources(_ context.Context) []func() resource.Resource {
-	return []func() resource.Resource{newSetting, newPackage, newAPK}
+	return []func() resource.Resource{newSetting, newPackage, newAPK, newWifiNetwork}
 }
 
 func (p *adbProvider) DataSources(_ context.Context) []func() datasource.DataSource {

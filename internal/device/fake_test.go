@@ -11,15 +11,22 @@ import (
 	"sync"
 )
 
-// fake is a device that answers the dumpsys, pm and settings commands that the provider runs, the way
-// Android 11 answers them.
+// fake is a device that answers the dumpsys, pm, settings and cmd wifi commands that the provider
+// runs, the way Android 11 answers them.
 type fake struct {
 	mu       sync.Mutex
 	users    []int64
 	apps     map[string]*fakeApp
 	settings map[string]string // "namespace user key" to value
 	apks     map[string]string // an APK file's SHA-256 to the app that it is of
-	ignore   bool              // take no change, as a device that refuses one quietly
+	networks []fakeNetwork     // the saved Wi-Fi networks
+	lastID   int
+	ignore   bool // take no change, as a device that refuses one quietly
+}
+
+type fakeNetwork struct {
+	id                       int
+	ssid, security, password string
 }
 
 type fakeApp struct {
@@ -70,8 +77,68 @@ func (f *fake) Run(_ context.Context, args ...string) (string, error) {
 		return f.sha256sum(args[1])
 	case len(args) == 3 && args[0] == "pm" && args[1] == "uninstall":
 		return f.remove(args[2])
+	case len(args) == 3 && args[0] == "cmd" && args[1] == "wifi" && args[2] == "list-networks":
+		return f.listNetworks(), nil
+	case len(args) == 4 && args[0] == "cmd" && args[1] == "wifi" && args[2] == "forget-network":
+		return f.forgetNetwork(args[3])
 	}
 	return "", fmt.Errorf("fake: unknown command %q", strings.Join(args, " "))
+}
+
+// RunInput answers the script that saves a Wi-Fi network, as cmd wifi add-network does.
+func (f *fake) RunInput(_ context.Context, input string, args ...string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(args) != 6 || args[0] != "sh" || args[1] != "-c" || args[2] != saveScript {
+		return "", fmt.Errorf("fake: unknown command %q", strings.Join(args, " "))
+	}
+	ssid, security := args[4], args[5]
+	password, _, _ := strings.Cut(input, "\n")
+	switch {
+	case !slices.Contains(WifiSecurities, security):
+		return "", fmt.Errorf("Invalid args for add-network: java.lang.IllegalArgumentException: Unknown network type %s", security)
+	case (security == "wpa2" || security == "wpa3") && password == "":
+		return "", fmt.Errorf(`Invalid args for add-network: java.lang.IllegalArgumentException: Argument expected after "%s"`, security)
+	case (security == "wpa2" || security == "wpa3") && !WifiPassword.MatchString(password):
+		return "Save failed\n", nil
+	}
+	if f.ignore {
+		return "Save successful\n", nil
+	}
+	if i := slices.IndexFunc(f.networks, func(n fakeNetwork) bool { return n.ssid == ssid && n.security == security }); i >= 0 {
+		f.networks[i].password = password
+	} else {
+		f.lastID++
+		f.networks = append(f.networks, fakeNetwork{f.lastID, ssid, security, password})
+	}
+	return "Save successful\n", nil
+}
+
+func (f *fake) listNetworks() string {
+	if len(f.networks) == 0 {
+		return "No networks\n"
+	}
+	var b strings.Builder
+	b.WriteString("Network Id      SSID                         Security type\n")
+	for _, n := range f.networks {
+		fmt.Fprintf(&b, "%-12d %-32s %-4s\n", n.id, n.ssid, n.security)
+	}
+	return b.String()
+}
+
+func (f *fake) forgetNetwork(idArg string) (string, error) {
+	id, err := strconv.Atoi(idArg)
+	if err != nil {
+		return "", fmt.Errorf("Invalid args for forget-network: java.lang.NumberFormatException: For input string: %q", idArg)
+	}
+	i := slices.IndexFunc(f.networks, func(n fakeNetwork) bool { return n.id == id })
+	if i < 0 {
+		return "Forget failed\n", nil
+	}
+	if !f.ignore {
+		f.networks = slices.Delete(f.networks, i, i+1)
+	}
+	return "Forget successful\n", nil
 }
 
 // dumpsys prints what Android prints of an app, with the sections around it.
