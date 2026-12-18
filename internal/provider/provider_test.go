@@ -568,3 +568,135 @@ func TestAccAPKOfAnAppThatCameWithTheDevice(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+const testSSID = "adb test"
+
+func wifiConfig(serial, security, password, version string) string {
+	attrs := ""
+	if password != "" {
+		attrs += fmt.Sprintf("\n  password_wo         = %q", password)
+	}
+	if version != "" {
+		attrs += fmt.Sprintf("\n  password_wo_version = %q", version)
+	}
+	return config(serial, fmt.Sprintf(`
+resource "adb_wifi_network" "test" {
+  ssid     = %q
+  security = %q%s
+}
+`, testSSID, security, attrs))
+}
+
+func wifiIs(adb device.ADB, security string, want bool) func(*terraform.State) error {
+	return func(*terraform.State) error {
+		_, ok, err := device.WifiNetworkID(context.Background(), adb, testSSID, security)
+		if err != nil {
+			return err
+		}
+		if ok != want {
+			return fmt.Errorf("the device has the Wi-Fi network %s (%s): %v, want %v", testSSID, security, ok, want)
+		}
+		return nil
+	}
+}
+
+func forgetTestWifi(t *testing.T, adb device.ADB) {
+	t.Helper()
+	for _, security := range device.WifiSecurities {
+		if err := device.ForgetWifiNetwork(context.Background(), adb, testSSID, security); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAccWifiNetwork(t *testing.T) {
+	if os.Getenv("TF_ACC") == "" {
+		t.Skip("TF_ACC is not set")
+	}
+	adb := emulator(t)
+	forgetTestWifi(t, adb)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: wifiConfig(adb.Serial, "wpa2", "it's $HOME", "1"),
+				Check: resource.ComposeTestCheckFunc(
+					wifiIs(adb, "wpa2", true),
+					resource.TestCheckResourceAttr("adb_wifi_network.test", "prior_state", device.Unsaved),
+					resource.TestCheckNoResourceAttr("adb_wifi_network.test", "password_wo"),
+				),
+			},
+			{
+				// A new version saves the network again.
+				Config: wifiConfig(adb.Serial, "wpa2", "another password", "2"),
+				Check:  wifiIs(adb, "wpa2", true),
+			},
+			{
+				// A network forgotten by hand shows in the plan.
+				PreConfig:          func() { forgetTestWifi(t, adb) },
+				Config:             wifiConfig(adb.Serial, "wpa2", "another password", "2"),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			},
+			{
+				// Another security is another network.
+				Config: wifiConfig(adb.Serial, "open", "", ""),
+				Check: resource.ComposeTestCheckFunc(
+					wifiIs(adb, "open", true),
+					wifiIs(adb, "wpa2", false),
+				),
+			},
+		},
+		// Removing the resource forgets the network, which the device didn't have.
+		CheckDestroy: wifiIs(adb, "open", false),
+	})
+}
+
+func TestAccWifiNetworkKeepsANetworkTheDeviceHad(t *testing.T) {
+	if os.Getenv("TF_ACC") == "" {
+		t.Skip("TF_ACC is not set")
+	}
+	adb := emulator(t)
+	forgetTestWifi(t, adb)
+	if err := device.SaveWifiNetwork(context.Background(), adb, testSSID, "wpa2", "the prior one"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { forgetTestWifi(t, adb) })
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: wifiConfig(adb.Serial, "wpa2", "a new password", ""),
+				Check:  resource.TestCheckResourceAttr("adb_wifi_network.test", "prior_state", device.Saved),
+			},
+		},
+		CheckDestroy: wifiIs(adb, "wpa2", true),
+	})
+}
+
+// A plan goes without the password, but saving the network needs it.
+func TestAccWifiNetworkNeedsItsPassword(t *testing.T) {
+	if os.Getenv("TF_ACC") == "" {
+		t.Skip("TF_ACC is not set")
+	}
+	adb := emulator(t)
+	forgetTestWifi(t, adb)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config:             wifiConfig(adb.Serial, "wpa2", "", "1"),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			},
+			{
+				Config:      wifiConfig(adb.Serial, "wpa2", "", "1"),
+				ExpectError: regexp.MustCompile("The password is missing"),
+			},
+		},
+		CheckDestroy: wifiIs(adb, "wpa2", false),
+	})
+}

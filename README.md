@@ -35,6 +35,14 @@ resource "adb_package" "youtube_in_profile" {
   user    = 10
   state   = "enabled"
 }
+
+# The home network, with its password from an ephemeral variable, which OpenTofu doesn't keep.
+resource "adb_wifi_network" "home" {
+  ssid                = "Home"
+  security            = "wpa2"
+  password_wo         = var.wifi_password
+  password_wo_version = "1"
+}
 ```
 
 ## Goals
@@ -60,6 +68,7 @@ resource "adb_package" "youtube_in_profile" {
 | `adb_setting` | A value in Android's global, secure or system settings, for one user. |
 | `adb_package` | Whether an installed app is enabled, disabled or uninstalled for one user. |
 | `adb_apk` | An app from an APK file that its maker publishes, at the version with this SHA-256. |
+| `adb_wifi_network` | A saved Wi-Fi network, with its password. |
 
 - A setting takes effect when Android next reads it. Android reads some only when it starts, such
   as `always_on_vpn_app`: they take effect at the next restart.
@@ -76,6 +85,14 @@ resource "adb_package" "youtube_in_profile" {
 - Removing an `adb_apk` uninstalls the app with its data, if the device didn't have it before.
 - `adb_apk` takes Android 9 or later, which refuses an APK of another app than the declared one
   before it installs anything.
+- `adb_wifi_network` takes Android 11 or later, whose shell saves Wi-Fi networks. Its password is
+  write-only: OpenTofu keeps it in no state or plan, and only an apply that saves the network needs
+  it. So a plan can't show a password changed on the device, and a new one is saved only when
+  `password_wo_version` changes.
+- A device that is on the network, or on no Wi-Fi network, joins it when it is saved with another
+  password: with a wrong one, the device is off Wi-Fi. Forgetting the network that the device is on
+  disconnects it. Removing an `adb_wifi_network` forgets the network, if the device didn't have it
+  before.
 
 ## What it can't declare
 
@@ -107,6 +124,8 @@ The provider can do what the ADB shell may do, and no more.
   device. If the change fails, OpenTofu keeps the resource as tainted, and replacing it puts the
   prior value back first. `adb_apk` saves it only after the install: putting back `uninstalled`
   deletes the app with its data, which is right only for an app that it installed.
+- **No secret on a command line.** A password goes to the device's shell on its standard input,
+  since an error shows the command line, and no error shows it.
 - **One package talks to the device.** `internal/device` runs every command and quotes every
   argument for the device's shell. The schema checks names and user ids before that: `pm` reads
   user -1 as every user.
