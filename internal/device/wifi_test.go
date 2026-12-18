@@ -122,3 +122,25 @@ func TestSSID(t *testing.T) {
 		}
 	}
 }
+
+// Android 12 prints a network's security types by name, and other output is no list of networks.
+func TestWifiNetworkIDReadsAndroid12(t *testing.T) {
+	out := printed("Network Id      SSID                         Security type\n" +
+		"0            Home                             wpa2-psk/wpa3-sae^\n" +
+		"1            Café 5G                          wpa3-sae\n" +
+		"2            Guest                            open/owe^\n")
+	for _, c := range []struct {
+		ssid, security string
+		id             int
+	}{{"Home", "wpa2", 0}, {"Café 5G", "wpa3", 1}, {"Guest", "open", 2}} {
+		if id, ok, err := WifiNetworkID(ctx, out, c.ssid, c.security); err != nil || !ok || id != c.id {
+			t.Errorf("%s (%s): id %d, found %v, err %v", c.ssid, c.security, id, ok, err)
+		}
+	}
+	if _, ok, _ := WifiNetworkID(ctx, out, "Home", "wpa3"); ok {
+		t.Error("Home's added wpa3 counts as its own security")
+	}
+	if _, _, err := WifiNetworkID(ctx, printed("cmd: Can't find service: wifi\n"), "Home", "wpa2"); err == nil {
+		t.Error("no error for output that is no list of networks")
+	}
+}

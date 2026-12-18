@@ -19,14 +19,18 @@ const (
 )
 
 var (
-	// SSID matches the names of Wi-Fi networks that the provider saves: up to 32 bytes of printable
-	// text, which `cmd wifi list-networks` prints whole. It pads the name with spaces, so a name
-	// can't begin or end with one.
+	// SSID matches the names of Wi-Fi networks that the provider saves: printable text, which
+	// `cmd wifi list-networks` prints whole. It pads the name with spaces, so a name can't begin or
+	// end with one.
 	SSID = regexp.MustCompile(`^[^\x00-\x20\x7f](?:[^\x00-\x1f\x7f]*[^\x00-\x20\x7f])?$`)
 	// WifiPassword matches the passwords that Android takes for a wpa2 or wpa3 network: 8 to 63
 	// printable ASCII characters.
 	WifiPassword = regexp.MustCompile(`^[\x20-\x7e]{8,63}$`)
 )
+
+// listedSecurity is add-network's name for the security that Android 12 prints as a network's own.
+// Android 11 prints add-network's name itself.
+var listedSecurity = map[string]string{"wpa2-psk": "wpa2", "wpa3-sae": "wpa3"}
 
 // saveScript saves a network with the name and security in its arguments, and the password on its
 // standard input, if it has one.
@@ -42,16 +46,19 @@ func WifiNetworkID(ctx context.Context, sh Shell, ssid, security string) (int, b
 	// A header, then a line for each network: its id, its name padded with spaces, and its
 	// security.
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if len(lines) == 0 || lines[0] == "No networks" || !strings.HasPrefix(lines[0], "Network Id") {
+	switch {
+	case lines[0] == "No networks":
 		return 0, false, nil
+	case !strings.HasPrefix(lines[0], "Network Id"):
+		return 0, false, fmt.Errorf("cmd wifi list-networks printed %q", out)
 	}
 	for _, line := range lines[1:] {
 		fields := strings.Fields(line)
-		if len(fields) < 3 || fields[len(fields)-1] != security {
+		if len(fields) < 3 || ownSecurity(fields[len(fields)-1]) != security {
 			continue
 		}
 		line = strings.TrimSpace(line)
-		name := strings.TrimSpace(line[len(fields[0]) : len(line)-len(security)])
+		name := strings.TrimSpace(line[len(fields[0]) : len(line)-len(fields[len(fields)-1])])
 		if name != ssid {
 			continue
 		}
@@ -62,6 +69,18 @@ func WifiNetworkID(ctx context.Context, sh Shell, ssid, security string) (int, b
 		return id, true, nil
 	}
 	return 0, false, nil
+}
+
+// ownSecurity returns add-network's name for a network's own security, from what list-networks
+// prints. Android 12 prints the names of a network's security types, its own first, and marks one
+// that auto-upgrade added with ^, such as wpa2-psk/wpa3-sae^.
+func ownSecurity(listed string) string {
+	own, _, _ := strings.Cut(listed, "/")
+	own = strings.TrimSuffix(own, "^")
+	if s, ok := listedSecurity[own]; ok {
+		return s
+	}
+	return own
 }
 
 // SaveWifiNetwork saves a network, over the one that the device has saved with its name and

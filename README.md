@@ -85,10 +85,10 @@ resource "adb_wifi_network" "home" {
 - Removing an `adb_apk` uninstalls the app with its data, if the device didn't have it before.
 - `adb_apk` takes Android 9 or later, which refuses an APK of another app than the declared one
   before it installs anything.
-- `adb_wifi_network` takes Android 11 or later, whose shell saves Wi-Fi networks. Its password is
-  write-only: OpenTofu keeps it in no state or plan, and only an apply that saves the network needs
-  it. So a plan can't show a password changed on the device, and a new one is saved only when
-  `password_wo_version` changes.
+- `adb_wifi_network` takes Android 11 or 12: Android 13 and later let only root save a Wi-Fi
+  network. It is tested on Android 11. Its password is write-only: OpenTofu keeps it in no state or
+  plan, and only an apply that saves the network needs it. So a plan can't show a password changed
+  on the device, and a new one is saved only when `password_wo_version` changes.
 - A device that is on the network, or on no Wi-Fi network, joins it when it is saved with another
   password: with a wrong one, the device is off Wi-Fi. Forgetting the network that the device is on
   disconnects it. Removing an `adb_wifi_network` forgets the network, if the device didn't have it
